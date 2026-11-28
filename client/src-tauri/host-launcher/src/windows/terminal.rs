@@ -49,6 +49,10 @@ extern "system" {
     fn TerminateJobObject(job: Handle, exit_code: u32) -> i32;
     fn GetStdHandle(index: u32) -> Handle;
     fn SetStdHandle(index: u32, handle: Handle) -> i32;
+    fn SetConsoleCtrlHandler(
+        handler: Option<unsafe extern "system" fn(u32) -> i32>,
+        add: i32,
+    ) -> i32;
     fn PeekNamedPipe(
         pipe: Handle,
         buffer: Handle,
@@ -429,6 +433,11 @@ pub fn run_terminal(args: &[OsString]) -> Result<u32, String> {
     }
     if unsafe { SetStdHandle(STD_INPUT_HANDLE, null_mut()) } == 0 {
         return Err(error("SetStdHandle"));
+    }
+    // Node starts this launcher in a detached process group. Re-enable Ctrl+C
+    // before creating the console and shell so foreground commands can be interrupted.
+    if unsafe { SetConsoleCtrlHandler(None, 0) } == 0 {
+        return Err(error("SetConsoleCtrlHandler"));
     }
     let job = create_kill_on_close_job()?;
     let (input_read, mut input_write) = pipe()?;
