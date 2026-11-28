@@ -1709,8 +1709,10 @@ export class HubConnection {
    * parses the reply as a Mac's and would fail on all of it); a Host from
    * before Windows targets ignores the query. `includeUdpStatus=1` is added
    * only when the Host advertises `REMOTE_SCREEN_UDP_BOOST_CAPABILITY`. */
+  // Older clients parse terminal session replies strictly. Request the
+  // interrupt capability explicitly and accept replies from older Hosts.
   async terminalStatus(signal?: AbortSignal) {
-    return terminalStatusSchema.parse(await this.httpRequest(HOST_TERMINAL_STATUS_PATH, { signal }, { ms: 10_000, code: "terminal_request_timeout" }));
+    return terminalStatusSchema.parse(await this.httpRequest(`${HOST_TERMINAL_STATUS_PATH}?includeInterrupt=1`, { signal }, { ms: 10_000, code: "terminal_request_timeout" }));
   }
   async terminalConfigure(raw: TerminalConfigure) {
     return this.duringMutation(async () => {
@@ -1726,12 +1728,12 @@ export class HubConnection {
     });
   }
   async terminalList(conversationId: string, signal?: AbortSignal) {
-    const res = await this.httpRequest<{ sessions: unknown[] }>(`${HOST_TERMINALS_PATH}?conversationId=${encodeURIComponent(conversationId)}`, { signal }, { ms: 10_000, code: "terminal_request_timeout" });
+    const res = await this.httpRequest<{ sessions: unknown[] }>(`${HOST_TERMINALS_PATH}?conversationId=${encodeURIComponent(conversationId)}&includeInterrupt=1`, { signal }, { ms: 10_000, code: "terminal_request_timeout" });
     return z.array(terminalSessionInfoSchema).parse(res.sessions);
   }
   async terminalCreate(input: TerminalCreate, signal?: AbortSignal) {
     const body = JSON.stringify(terminalCreateSchema.parse(input));
-    const res = await this.httpRequest<{ terminal: unknown }>(HOST_TERMINALS_PATH, { method: "POST", body, signal }, { ms: 15_000, code: "terminal_request_timeout" });
+    const res = await this.httpRequest<{ terminal: unknown }>(`${HOST_TERMINALS_PATH}?includeInterrupt=1`, { method: "POST", body, signal }, { ms: 15_000, code: "terminal_request_timeout" });
     return terminalSessionInfoSchema.parse(res.terminal);
   }
   async terminalReadOutput(id: string, after: number, wait = 0, signal?: AbortSignal) {
