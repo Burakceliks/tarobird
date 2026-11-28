@@ -79,20 +79,8 @@ if (windows) {
 }
 await cp(path.join(extracted, 'LICENSE'), path.join(output, 'NODE-LICENSE'));
 if (platform === process.platform && arch === process.arch) {
-  execFileSync(node, ['--input-type=module', '-e', `
-    await import("sqlite3");
-    await import("./dist/src/hub/desktop.js");
-    const { spawn } = await import("node-pty");
-    const windows = process.platform === "win32";
-    const command = windows ? (process.env.ComSpec || "cmd.exe") : "/bin/sh";
-    const pty = spawn(command, windows ? ["/d", "/c", "echo tarobird-pty-ready"] : ["-c", "printf tarobird-pty-ready"],
-      { cwd: process.cwd(), env: process.env, cols: 80, rows: 24 });
-    let output = "";
-    pty.onData(data => { output += data; });
-    const result = await new Promise(resolve => pty.onExit(resolve));
-    if (result.exitCode !== 0 || !output.includes("tarobird-pty-ready")) throw new Error("Bundled terminal failed its PTY smoke check");
-    console.log("Bundled host dependencies load and PTY spawns successfully");
-  `], { cwd: output, stdio: 'inherit', env, timeout: 10_000 });
+  execFileSync(node, ['--input-type=module', '-e', 'await import("sqlite3"); await import("./dist/src/hub/desktop.js"); console.log("Bundled host dependencies load successfully")'], { cwd: output, stdio: 'inherit', env });
+  execFileSync(node, ['scripts/verify-standalone-pty.mjs'], { cwd: output, stdio: 'inherit', env, timeout: 10_000 });
 } else console.log('Cross-built host: native execution is required on the target OS.');
 await writeFile(path.join(output, 'runtime-receipt.json'), JSON.stringify({ node: version, archive, sha256: expected, platform, arch, sdk: 'standalone-no-feishu', ...(hostLauncher ? { hostLauncher } : {}) }, null, 2));
 console.log(`Desktop host resource bundle ready (${platform}-${arch}).`);

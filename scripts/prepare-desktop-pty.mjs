@@ -1,4 +1,5 @@
-import { access, chmod, copyFile, readFile, readdir, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, copyFile, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 export async function assertWindowsX64(file) {
@@ -35,8 +36,8 @@ export async function prepareDesktopPty(output, platform, arch) {
       }
     }
   }
-  // The 1.1.0 npm tarball omits the executable bit on the macOS helper.
-  if (platform === 'darwin') await chmod(path.join(selected, 'spawn-helper'), 0o755);
+  // The standalone npm installation uses this same upstream prebuild as-is.
+  if (platform === 'darwin') await access(path.join(selected, 'spawn-helper'), constants.X_OK);
   for (const name of await readdir(prebuilds)) {
     if (name !== target) await rm(path.join(prebuilds, name), { recursive: true, force: true });
   }

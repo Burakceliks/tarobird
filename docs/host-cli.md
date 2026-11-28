@@ -121,7 +121,8 @@ tarobot start
 
 安装包从 [GitHub Releases](https://github.com/cloveric/tarobird/releases) 下载。不向 npm 公共仓库发布；这里是本地安装下载的包。需要兼容 Node（Node 22.12+；建议使用官方 Node 24）。安装该归档后可以直接执行上面的服务命令，无需从源码重新打包。后台服务会把经过验证的包和 Node 固定到专属运行时目录，不依赖源码目录或 App 自更新后的路径。
 
-**源码开发**：执行 `npm ci`、`npm run build`、`node dist/src/index.js --help`。要从源码安装服务，先按[发布清单](release-checklist.md)运行 `npm run pack:standalone` 生成完整的 `dist/standalone-package`，在该目录安装生产依赖，再从其中启动 CLI。
+**源码开发**：执行 `npm ci`、`npm run build`、`node dist/src/index.js --help`。要从源码安装服务，先按[发布清单](release-checklist.md)运行 `npm run pack:standalone` 生成完整的 `dist/standalone-package`，在该目录安装生产依赖，再从其中启动 CLI。在支持的 macOS 或 Windows 主机中，
+可用 `node scripts/verify-standalone-pty.mjs` 验证原生终端能启动并执行合成命令。
 
 **版本边界（2026-10-19）**：App 1.0.94 与 CLI 0.1.442 使用 schema 19。跨主机 Bot 消息从 App 1.0.83 / CLI 0.1.431（schema 17）开始提供；这是功能最低版本，不是升级目标。两端主机和调用方 CLI 都需升级，按[运行时切换与恢复流程](host-cli-update.md)保留身份与数据，不能把旧程序指向升级后的数据库。
 
