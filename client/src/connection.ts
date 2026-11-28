@@ -1266,7 +1266,19 @@ export class HubConnection {
   }
   async clearMessagesBatch(conversationId: string, throughId: string) {
     if (!this.state.messageClearAvailable || this.isReadOnly) throw new Error("message_clear_unavailable");
-    const result = clearMessagesResultSchema.parse(await this.http(`/api/conversations/${conversationId}/messages/clear`, { method: "POST", body: JSON.stringify({ throughId }), signal: timeoutSignal(20_000) }));
+    const epoch = this.httpEpoch, timeout = timeoutSignal(20_000);
+    const response = await this.http(`/api/conversations/${conversationId}/messages/clear`, {
+      method: "POST", body: JSON.stringify({ throughId }), signal: timeout,
+    }).catch(error => {
+      // A transport reset aborts the old HTTP epoch before the reply arrives.
+      // Only this idempotent operation can continue on the same reviewed cutoff.
+      if (epoch?.signal.aborted && !timeout.aborted && !this.closed && !this.isReadOnly
+        && error instanceof DOMException && error.name === "AbortError") {
+        throw new HubHttpError(0, "message_clear_transport_interrupted");
+      }
+      throw error;
+    });
+    const result = clearMessagesResultSchema.parse(response);
     this.invalidateCachedMessages(conversationId);
     return result;
   }
