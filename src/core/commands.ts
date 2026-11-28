@@ -500,6 +500,7 @@ async function handleCoreLocalEngineCommand(
       workspacePath,
       resume,
       ...(cfg.antigravityRuntime ? { antigravityRuntime: cfg.antigravityRuntime } : {}),
+      ...(cfg.antigravityLegacyNormal ? { antigravityLegacyNormal: true } : {}),
     },
     normalized: toSessionCommandMessage(normalized, commandText),
     context: {

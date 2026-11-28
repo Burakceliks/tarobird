@@ -155,6 +155,8 @@ export interface InstanceConfig {
   claudeChrome: boolean;
   /** Present only when the Antigravity ACP runtime is selected (applied at Bot start). */
   antigravityRuntime?: "acp";
+  /** The saved Normal policy still requires approval for a whole sandboxed turn. */
+  antigravityLegacyNormal?: true;
   locale: Locale;
   verbosity: 0 | 1 | 2;
   budgetUsd: number | undefined;
@@ -506,7 +508,7 @@ export async function readValidatedConfigFile(configPath: string, options: { for
     // invalid approval value by dropping it and thereby selecting Bypass/YOLO.
     const record = parsed as Record<string, unknown>;
     if ((record.engine === "pi" || record.engine === "omp") && record.role === "dispatcher") throw new EngineConfigError();
-    for (const key of ["engine", "approvalMode", "claudePermissionMode", "kimiAutoNeverAskAcknowledged", "codexRuntime", "antigravityRuntime"] as const) {
+    for (const key of ["engine", "approvalMode", "claudePermissionMode", "kimiAutoNeverAskAcknowledged", "codexRuntime", "antigravityRuntime", "antigravityAcpLegacyTurnApproval"] as const) {
       if (!ConfigFileSchema.shape[key].safeParse(record[key]).success) throw new EngineConfigError();
     }
   }
@@ -559,6 +561,9 @@ export async function loadInstanceConfig(stateDir: string): Promise<InstanceConf
     ...(config.role === "dispatcher" ? { role: "dispatcher" as const } : {}),
     claudeChrome: config.claudeChrome === true,
     ...(config.antigravityRuntime === "acp" ? { antigravityRuntime: "acp" as const } : {}),
+    ...(config.engine === "antigravity" && config.antigravityRuntime === "acp"
+      && config.approvalMode === "normal" && config.antigravityAcpLegacyTurnApproval === true
+      ? { antigravityLegacyNormal: true as const } : {}),
     locale: normalizeLocale(config.locale, "en"),
     verbosity: config.verbosity === 0 ? 0 : config.verbosity === 2 ? 2 : 1,
     budgetUsd: typeof config.budgetUsd === "number" && config.budgetUsd > 0 ? config.budgetUsd : undefined,

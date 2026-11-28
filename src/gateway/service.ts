@@ -1,3 +1,4 @@
+import { buildEngineEnvironment } from "../core/engine-factory.js";
 import { gatewayConversationHistory } from "./conversation-history.js";
 import { CONVERSATION_HISTORY_CAPABILITY, historyAnchorEvidenceSchema } from "../client-protocol/conversation-history.js";
 import { gatewayEngineQuota } from "./engine-quota.js";
@@ -69,7 +70,8 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
   const attachedAt = Date.now();
   let swarmProbe: { executable: string; promise: Promise<boolean>; settled: boolean; result?: boolean; expiresAt?: number } | undefined;
   const startSwarmProbe = () => {
-    const executable = resolveAntigravityExecutable(process.env);
+    const env = buildEngineEnvironment(process.env, "gateway");
+    const executable = resolveAntigravityExecutable(env);
     const now = Date.now();
     if (
       swarmProbe
@@ -83,7 +85,7 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
       promise: Promise.resolve(false),
       settled: false,
     };
-    entry.promise = antigravitySupportsSwarm(executable, process.env)
+    entry.promise = antigravitySupportsSwarm(executable, env)
       .catch(() => false)
       .then((supported) => {
         entry.settled = true;
@@ -97,7 +99,7 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
   if (options.engine === "antigravity") {
     void loadInstanceConfig(options.stateDir)
       .then((cfg) => {
-        if (cfg.engine === "antigravity" && cfg.antigravityRuntime === "acp") void startSwarmProbe();
+        if (cfg.engine === "antigravity" && cfg.antigravityRuntime === "acp" && !cfg.antigravityLegacyNormal) void startSwarmProbe();
       })
       .catch(() => undefined);
   }
@@ -427,7 +429,7 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
       const { query } = z.object({ query: z.string() }).parse(raw);
       const config = await loadInstanceConfig(options.stateDir);
       let engineCommands = config.engine === "antigravity" || config.engine === "omp" ? (bridge.advertisedCommands?.() ?? []) : undefined;
-      if (config.engine === "antigravity" && config.antigravityRuntime === "acp" && !bridge.hasReceivedAdvertisedCommands?.() && (!engineCommands || engineCommands.length === 0)) {
+      if (config.engine === "antigravity" && config.antigravityRuntime === "acp" && !config.antigravityLegacyNormal && !bridge.hasReceivedAdvertisedCommands?.() && (!engineCommands || engineCommands.length === 0)) {
         const probe = startSwarmProbe();
         let supported: boolean;
         if (probe.settled) {
@@ -447,6 +449,7 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
         }
       }
       return gatewayCommands(config.engine, query, engineCommands, bridge.supportsConversationRestart?.() ?? false)
+        .filter(({ command }) => !config.antigravityLegacyNormal || !["compact", "swarm"].includes(command.toLowerCase()))
         .map((c) => ({ command: c.command, description: c.description }));
     }
     // Local authenticated Hub only; client HTTP never accepts state paths.
