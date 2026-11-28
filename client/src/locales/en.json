@@ -7288,6 +7288,8 @@
   "安装 {0}": "Install {0}",
   "已开通：本机 {0} 个 Bot 可以相互发消息。": "Done: all {0} Bots on this Host can message each other.",
   "已开通 {0}/{1} 个 Bot，之后中断：{2}": "Done for {0}/{1} Bots, then stopped: {2}",
+  "批量开通已中断，已重新核对主机授权。": "Bulk approval was interrupted. Grants have been rechecked with the Host.",
+  "尚未确认批量开通结果。连接恢复后会重新核对主机授权，不会自动重复开通。": "The bulk approval result is unconfirmed. Grants will be rechecked when the connection returns. Approval will not be retried automatically.",
   "本机所有 Bot 已相互通信": "All Bots on this Host can message each other",
   "本机所有 Bot 相互通信": "Let all Bots on this Host message each other",
   "本机 {0} 个 Bot · 已开通 {1}/{2} 条授权": "{0} Bots on this Host · {1}/{2} grants allowed",

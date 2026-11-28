@@ -12,7 +12,7 @@ const route = "/api/bot-messages/grants";
  * It uses the existing per-source `local-message-grants` command with the Host's current revision, adds only the
  * missing grants (existing ones and self-grants are untouched), and confirms the result with a fresh read.
  * Revoking stays in Settings → Bot 消息授权. Owner-only; the caller decides when to show it. */
-export function AllLocalBotsMessaging({ connection, active, refreshKey, disabled = false, onChanged }: { connection: HubConnection; active: boolean; refreshKey: number; disabled?: boolean; onChanged?: () => void }) {
+export function AllLocalBotsMessaging({ connection, active, refreshKey }: { connection: HubConnection; active: boolean; refreshKey: number }) {
   const [view, setView] = useState<BotMessageGrantsSnapshot>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -41,8 +41,6 @@ export function AllLocalBotsMessaging({ connection, active, refreshKey, disabled
     return () => controller.abort();
   }, [active, busy, read, refreshKey]);
   if (!view || view.bots.length < 2) return null;
-  const counts = localMeshCounts(view), done = counts.allowed === counts.total;
-
   const run = async () => {
     if (running.current) return;
     running.current = true;
@@ -67,7 +65,6 @@ export function AllLocalBotsMessaging({ connection, active, refreshKey, disabled
       setView(fresh);
       if (missingLocalGrants(fresh).length) throw new Error("grants_changed");
       setNotice(t("已开通：本机 {0} 个 Bot 可以相互发消息。", fresh.bots.length));
-      onChanged?.();
     } catch (failure) {
       if (!mounted.current) return;
       const reason = failure instanceof Error && failure.message === "grants_changed" ? t("授权又发生了变化，请重新载入后核对。") : errorText(failure);
@@ -78,6 +75,16 @@ export function AllLocalBotsMessaging({ connection, active, refreshKey, disabled
     }
   };
 
+  return <LocalBotMeshRow snapshot={view} busy={busy} error={error} notice={notice} onRun={run}/>;
+}
+
+export function LocalBotMeshRow({ snapshot, busy, disabled = false, disabledHint, error, notice, onRun }: {
+  snapshot?: BotMessageGrantsSnapshot; busy: boolean; disabled?: boolean; disabledHint?: string;
+  error?: string; notice?: string; onRun: () => Promise<void>;
+}) {
+  const feedback = (error || notice) && <p className={`workspace-mesh-feedback${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>{error || notice}</p>;
+  if (!snapshot || snapshot.bots.length < 2) return feedback ? <div className="workspace-mesh">{feedback}</div> : null;
+  const counts = localMeshCounts(snapshot), done = counts.allowed === counts.total;
   return <div className="workspace-mesh">
     <div className={`workspace-mesh-row${done ? " is-done" : ""}`}>
       <span className="workspace-mesh-icon" aria-hidden="true">{done ? <Check size={14}/> : <Network size={14}/>}</span>
@@ -85,8 +92,8 @@ export function AllLocalBotsMessaging({ connection, active, refreshKey, disabled
         <strong>{done ? t("本机所有 Bot 已相互通信") : t("本机所有 Bot 相互通信")}</strong>
         <small>{t("本机 {0} 个 Bot · 已开通 {1}/{2} 条授权", counts.bots, counts.allowed, counts.total)}</small>
       </span>
-      {!done && <button type="button" className="workspace-mesh-btn" disabled={busy || disabled} title={disabled && !busy ? t("保存或放弃下方的修改后，可以一键开通。") : undefined} onClick={() => void run()}>{busy ? t("正在开通…") : t("一键开通")}</button>}
+      {!done && <button type="button" className="workspace-mesh-btn" disabled={busy || disabled} title={disabledHint} onClick={() => void onRun()}>{busy ? t("正在开通…") : t("一键开通")}</button>}
     </div>
-    {(error || notice) && <p className={`workspace-mesh-feedback${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>{error || notice}</p>}
+    {feedback}
   </div>;
 }
