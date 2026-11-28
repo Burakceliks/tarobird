@@ -506,6 +506,15 @@ describe("Host terminal ANSI parser, security, lifecycle, PTY, and workspace (#1
       expect(create1.terminal.cwd).toBe(botWorkspace);
       expect(create1.terminal.running).toBe(true);
 
+      expect(create1.terminal).not.toHaveProperty("supportsInterrupt");
+      const terminalList = `${hub.url}${HOST_TERMINALS_PATH}?conversationId=${conv.id}`;
+      const readTerminals = async (query = "") => (await (await fetch(terminalList + query, {
+        headers: { Authorization: `Bearer ${ownerDev.token}` },
+      })).json()).sessions;
+      expect((await readTerminals()).find((term: { id: string }) => term.id === create1.terminal.id)).not.toHaveProperty("supportsInterrupt");
+      expect((await readTerminals("&includeInterrupt=1")).find((term: { id: string }) => term.id === create1.terminal.id))
+        .toMatchObject({ supportsInterrupt: true });
+
       const create2 = await (await fetch(hub.url + HOST_TERMINALS_PATH, {
         method: "POST",
         headers: { Authorization: `Bearer ${ownerDev.token}`, "Content-Type": "application/json" },

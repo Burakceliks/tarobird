@@ -489,8 +489,8 @@ export async function spawnPipeShell(cwd: string, cols: number, rows: number): P
     write: (data) => {
       if (child.killed || !child.stdin?.writable) return;
       let payload = data;
-      if (!isWin && payload.includes("\x03")) {
-        signalDirectDescendants(child.pid, "SIGINT");
+      if (payload.includes("\x03")) {
+        if (!isWin) signalDirectDescendants(child.pid, "SIGINT");
         payload = payload.replaceAll("\x03", "");
       }
       const eofIndex = payload.indexOf("\x04");
@@ -615,7 +615,7 @@ export class HubHostTerminal {
     return { device, policy };
   }
 
-  private toInfo(term: LiveTerminal): TerminalSessionInfo {
+  private toInfo(term: LiveTerminal, includeInterrupt: boolean): TerminalSessionInfo {
     return {
       id: term.id,
       conversationId: term.conversationId,
@@ -623,6 +623,7 @@ export class HubHostTerminal {
       cwd: term.cwd,
       shell: term.shell,
       backend: term.backend,
+      ...(includeInterrupt ? { supportsInterrupt: term.backend !== "pipe" || process.platform !== "win32" } : {}),
       running: term.running,
       exitCode: term.exitCode,
       createdAt: term.createdAt,
@@ -632,7 +633,7 @@ export class HubHostTerminal {
     };
   }
 
-  async status(session: AuthSession): Promise<TerminalStatus> {
+  async status(session: AuthSession, includeInterrupt = false): Promise<TerminalStatus> {
     this.pruneExitedSessions();
     const [{ device, canManage }, policy] = await Promise.all([this.principal(session), this.readPolicy()]);
     const allowed = this.isGranted(policy, device);
@@ -646,7 +647,7 @@ export class HubHostTerminal {
       devices = rows.map((r) => ({ id: r.id, name: r.name, platform: r.platform, publicKey: r.public_key }));
     }
     const visibleSessions = allowed
-      ? [...this.sessions.values()].filter((t) => t.userId === session.userId).map((t) => this.toInfo(t))
+      ? [...this.sessions.values()].filter((t) => t.userId === session.userId).map((t) => this.toInfo(t, includeInterrupt))
       : [];
     return terminalStatusSchema.parse({
       supported: true,
@@ -794,7 +795,7 @@ export class HubHostTerminal {
     throw new HubError("terminal_workspace_unavailable", 409);
   }
 
-  async list(session: AuthSession, conversationId: string): Promise<TerminalSessionInfo[]> {
+  async list(session: AuthSession, conversationId: string, includeInterrupt = false): Promise<TerminalSessionInfo[]> {
     this.pruneExitedSessions();
     await this.requireAuthorized(session);
     const conversations = await this.options.store.conversations(session.userId);
@@ -802,10 +803,10 @@ export class HubHostTerminal {
     return [...this.sessions.values()]
       .filter((t) => t.userId === session.userId && t.conversationId === conversationId)
       .sort((a, b) => a.createdAt - b.createdAt)
-      .map((t) => this.toInfo(t));
+      .map((t) => this.toInfo(t, includeInterrupt));
   }
 
-  async create(session: AuthSession, raw: unknown): Promise<TerminalSessionInfo> {
+  async create(session: AuthSession, raw: unknown, includeInterrupt = false): Promise<TerminalSessionInfo> {
     if (this.disposed) throw new HubError("hub_stopping", 503);
     const input: TerminalCreate = terminalCreateSchema.parse(raw);
     const { device } = await this.requireAuthorized(session);
@@ -914,7 +915,7 @@ export class HubHostTerminal {
           shell: handle.shell,
           backend: handle.backend,
         });
-        return this.toInfo(term);
+        return this.toInfo(term, includeInterrupt);
       } catch (error) {
         if (registeredId) {
           const added = this.sessions.get(registeredId);

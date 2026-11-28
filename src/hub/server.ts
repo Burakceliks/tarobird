@@ -2451,7 +2451,7 @@ export class HubServer {
       }
       if (route === HOST_TERMINAL_STATUS_PATH && req.method === "GET") {
         await validate();
-        await reply(200, await this.hostTerminal.status(session));
+        await reply(200, await this.hostTerminal.status(session, url.searchParams.get("includeInterrupt") === "1"));
         return;
       }
       if (route === HOST_TERMINAL_CONFIGURE_PATH && req.method === "POST") {
@@ -2463,12 +2463,12 @@ export class HubServer {
       if (route === HOST_TERMINALS_PATH && req.method === "GET") {
         await validate();
         const conversationId = idSchema.parse(url.searchParams.get("conversationId") ?? "");
-        await reply(200, { sessions: await this.hostTerminal.list(session, conversationId) });
+        await reply(200, { sessions: await this.hostTerminal.list(session, conversationId, url.searchParams.get("includeInterrupt") === "1") });
         return;
       }
       if (route === HOST_TERMINALS_PATH && req.method === "POST") {
         await validate();
-        await reply(201, { terminal: await this.hostTerminal.create(session, await this.jsonBody(req)) });
+        await reply(201, { terminal: await this.hostTerminal.create(session, await this.jsonBody(req), url.searchParams.get("includeInterrupt") === "1") });
         return;
       }
       const termRoute = route.match(/^\/api\/terminals\/([A-Za-z0-9_-]+)(?:\/(output|input|resize))?$/);
