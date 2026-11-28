@@ -120,6 +120,9 @@ test("Bot messages: both ends of a long route, whole cards to a page, plain stat
     if (process.env.WORKSPACE_RAIL_UI_SHOTS) await rail(page).screenshot({ path: `${process.env.WORKSPACE_RAIL_UI_SHOTS}/comms-fixed.png` });
     await expect(cards.first().locator(".workspace-comm-route > .workspace-comm-bot").last()).toHaveAttribute("title", "Reviewer-Security-Auditor-与合规审查-Bot");
     await expect(rail(page).locator(".workspace-comm-status")).toContainText(["等你同意", "正在处理", "已顺带告诉对方", "排队等回复", "失败了"]);
+    // 「正在处理」 spins like the other loading icons; the other states stay still.
+    const spinning = await rail(page).locator(".workspace-comm-status").evaluateAll(pills => pills.map(pill => `${pill.textContent?.trim()}:${getComputedStyle(pill.querySelector("svg")!).animationName}`));
+    expect(spinning).toEqual(["等你同意:none", "正在处理:spin", "已顺带告诉对方:none", "排队等回复:none", "失败了:none"]);
     await expect(cards.nth(1).locator(".workspace-comm-sub")).toContainText("按顺序排队送达");
     await expect(cards.nth(3).locator(".workspace-comm-sub")).toContainText("没赶上这轮，已排到下一轮");
     // A failed item's text is not a reply.

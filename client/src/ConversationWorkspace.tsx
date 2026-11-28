@@ -115,7 +115,7 @@ function commStatusLabel(status: BotCommItem["status"]): string {
 function commStatusIcon(status: BotCommItem["status"]) {
   switch (status) {
     case "needs_approval": return <Bell size={10} aria-hidden="true"/>;
-    case "running": return <LoaderCircle size={10} aria-hidden="true"/>;
+    case "running": return <LoaderCircle size={10} className="spin" aria-hidden="true"/>;
     case "steered": return <CornerDownRight size={10} aria-hidden="true"/>;
     case "queued": return <Clock size={10} aria-hidden="true"/>;
     case "replied": return <CheckCircle2 size={10} aria-hidden="true"/>;
