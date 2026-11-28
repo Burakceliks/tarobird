@@ -48,7 +48,7 @@ import {
 } from "./antigravity-swarm.js";
 import { spawnEngine } from "../runtime/engine-process.js";
 import { APP_STOP_PROCESS_GRACE_MS, appStopKillOptions } from "../runtime/turn-cancellation.js";
-import { DEFAULT_APPROVAL_MODE, normalizeApprovalMode, type ApprovalMode } from "../state/approval-mode.js";
+import { DEFAULT_APPROVAL_MODE, normalizeApprovalMode, renderAntigravityLegacyCommandUnavailable, type ApprovalMode } from "../state/approval-mode.js";
 import { ANTIGRAVITY_EFFORT_LEVELS, readValidatedConfigFile, resolveEngineOverride } from "../state/instance-config.js";
 import type {
   AdapterUsage,
@@ -1034,6 +1034,11 @@ export class AntigravityAcpAdapter implements CodexAdapter {
     if (this.destroyed) throw new Error("Adapter destroyed");
     const config = resolveEngineOverride("antigravity", await this.loadRuntimeConfig(), input.engineOverride);
     const wholeTurnApproval = config.approvalMode === "normal" && config.legacyTurnApproval;
+    const swarmCmd = parseSwarmCommand(input.text);
+    if (wholeTurnApproval && (swarmCmd || input.text.trim() === "/compact")) {
+      const command = swarmCmd ? "/swarm" : "/compact";
+      return { text: renderAntigravityLegacyCommandUnavailable(input.locale ?? "en", command), sessionId };
+    }
     const workspace = path.resolve(input.workspaceOverride ?? this.options.workspacePath);
     if (wholeTurnApproval) {
       const requestApproval = input.onApprovalRequest;
@@ -1057,7 +1062,6 @@ export class AntigravityAcpAdapter implements CodexAdapter {
     if (config.approvalMode === "normal" && this.options.configPath && !input.onApprovalRequest && input.text.trim() !== "/compact") {
       throw new Error("Antigravity normal mode requires an approval handler");
     }
-    const swarmCmd = parseSwarmCommand(input.text);
     if (swarmCmd) {
       if (!await this.checkSwarmVersionSupported()) {
         return { text: renderSwarmUnavailableMessage("version", input.locale), sessionId };

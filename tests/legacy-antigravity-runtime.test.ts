@@ -102,6 +102,8 @@ if (argv[0] === "--version") {
       expect(snapshot.messages.filter(message => message.authorType === "bot" && message.replyTo === input.message.id)
         .map(message => blocksText(message.blocks))).toEqual([expect.stringContaining("Resumed fixture")]);
     }, { timeout: 15_000 });
+    const advertised = async () => (await hub["callBot"]("alpha", "commands", { query: "" }) as Array<{ command: string }>).map(item => item.command);
+    await vi.waitFor(async () => expect(await advertised()).toEqual(expect.arrayContaining(["compact", "swarm"])));
     const trace = await commands();
     expect(trace.filter(entry => entry.argv).every(entry => entry.bridgeSecretsPresent === false)).toBe(true);
     expect(trace.filter(entry => entry.method === "session/resume")).toEqual([
@@ -128,6 +130,7 @@ if (argv[0] === "--version") {
     await boot();
     expect(await readConfig()).toEqual({ ...normal, antigravityRuntime: "acp", antigravityAcpLegacyTurnApproval: true });
     expect((await commands()).filter(entry => entry.method === "session/prompt")).toHaveLength(1);
+    expect((await advertised()).filter(command => ["compact", "swarm"].includes(command))).toEqual([]);
 
     const cardActions = (elements: CardElement[]): CardElement[] =>
       elements.flatMap(element => [element, ...cardActions(element.children ?? [])]);
@@ -158,6 +161,19 @@ if (argv[0] === "--version") {
       }, { timeout: 10_000 });
       expect((await commands()).filter(entry => entry.method === "session/prompt")).toHaveLength(decision === "deny" ? 1 : 2);
     }
+    for (const [word, text] of [["compact", "/compact"], ["swarm", "/swarm synthetic task"]]) {
+      const { message } = await hub.store.sendMessage("owner", {
+        conversationId: conversation.id, clientMsgId: `normal_command_${word}`, text, attachments: [],
+      });
+      let response = "";
+      await vi.waitFor(async () => {
+        const { messages } = await hub.store.snapshot("owner", conversation.id);
+        response = blocksText(messages.filter(candidate => candidate.replyTo === message.id).flatMap(candidate => candidate.blocks));
+        expect(response).toContain(`Legacy Antigravity Normal mode does not support /${word}.`);
+      }, { timeout: 4_000 });
+      expect(response).not.toContain("approval handler");
+    }
+    expect((await commands()).filter(entry => entry.method === "session/prompt")).toHaveLength(2);
     const afterNormal = await commands();
     expect(afterNormal.filter(entry => entry.argv?.includes("--add-dir"))).toHaveLength(2);
     const lastLaunch = afterNormal.filter(entry => entry.argv?.includes("--add-dir")).at(-1);

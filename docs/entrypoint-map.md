@@ -3881,7 +3881,8 @@ session, Gateway, Bus and scoped App-tool suites listed in the audit.
   (never `session/load`, which replays history); model/effort/mode through session
   config; new ACP Bots in Normal request approval per tool. A migrated Normal Bot
   asks once before each turn, launches with the terminal sandbox after approval,
-  and queues new input for its own approval. Bypass/full-auto use launch flags.
+  and queues new input for its own approval. Its command routing keeps `/compact`
+  and `/swarm` unavailable. Bypass/full-auto use launch flags.
   Every path that ends a process sends
   `session/close` first: only that stops the session's background commands.
   Steering sends another `session/prompt` into the running turn; the prompt it

@@ -305,6 +305,7 @@ export const HOST_EN = {
   "引擎已设为 {0}。已重置该实例的会话绑定。重启此实例后生效。": "Engine set to {0}. Reset this instance's session bindings. Restart this instance to apply.",
   "引擎已设为 {0}。重启此实例后生效。": "Engine set to {0}. Restart this instance to apply.",
   "当前引擎：{0}\n用 /engine <名称> 选择引擎：\n{1}\n切换后重启此实例以生效。": "Current engine: {0}\nChoose an engine with /engine <name>:\n{1}\nRestart this instance after switching to apply the change.",
+  "Antigravity 旧版普通审批模式不支持 {0}。": "Legacy Antigravity Normal mode does not support {0}.",
   "/compact 仅支持 Claude、Kimi 与 DeepSeek 引擎。当前引擎不会执行本地上下文压缩；如需清空当前会话，请使用 /reset。": "/compact is only supported with the Claude, Kimi, and DeepSeek engines. The current engine does not run local context compaction; use /reset to clear this conversation.",
   "正在压缩会话上下文...": "Compacting session context...",
   "上下文已压缩。": "Context compacted.",

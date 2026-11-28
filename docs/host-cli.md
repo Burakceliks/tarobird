@@ -52,9 +52,13 @@ tarobird engines reset --engine codex --revision REV --json
 `antigravityRuntime` 设为 `"print"`，再执行空闲重启。该设置固定使用
 旧运行时并保留原会话数据。
 
-迁移的普通审批 Bot 每轮先请求一次整轮确认，获批后在终端沙箱内执行。
-新建 ACP Bot 的普通审批继续逐项确认。显式固定的运行时、派单 Bot 与其本机
-和远端 Worker 继续走原路径。
+迁移的普通审批 Bot 持有 `antigravityAcpLegacyTurnApproval: true`。每轮先请求
+一次整轮确认，获批后在终端沙箱内执行。此模式下 `/compact` 和 `/swarm` 仍不可用。
+新建 ACP Bot 的普通审批继续逐项确认。如果主机所有者明确要改用 ACP 逐项审批，
+可以在 Bot 空闲时删除该标记，保留 `antigravityRuntime: "acp"`，再空闲重启。
+逐项审批模式不启用终端沙箱。该标记如有设置须为 JSON 布尔值 `true`，
+损坏的值会阻止执行，直至修复配置。固定使用 print 时，合法标记不影响审批。
+显式固定的运行时、派单 Bot 及其本机和远端 Worker 继续走原路径。
 详见[发现机制和验证边界](client/host-engine-paths-2026-11-13.md)。
 
 ## 模型额度

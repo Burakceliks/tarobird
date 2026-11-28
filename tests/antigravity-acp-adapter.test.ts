@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -470,6 +470,35 @@ describe("AntigravityAcpAdapter core", () => {
     await expect(settleWithin(stopped)).rejects.toThrow(/stopp?ed/i);
     allow({ behavior: "allow" });
     expect(server.prompts).toHaveLength(1);
+  });
+
+  it("refuses to start a swarm under migrated Normal before requesting approval", async () => {
+    const harness = createHarness();
+    const adapter = track(await adapterFor(harness, {
+      approvalMode: "normal", antigravityRuntime: "acp", antigravityAcpLegacyTurnApproval: true,
+    }));
+    const onApprovalRequest = vi.fn(async () => ({ behavior: "deny" as const }));
+    await expect(adapter.sendUserMessage(SESSION_A, {
+      text: "/swarm synthetic task", files: [], locale: "en", onApprovalRequest,
+    })).resolves.toMatchObject({ text: expect.stringContaining("Legacy Antigravity Normal mode does not support /swarm.") });
+    expect(onApprovalRequest).not.toHaveBeenCalled();
+    expect(harness.spawnCalls).toHaveLength(0);
+  });
+
+  it("blocks execution and preserves the source config when the legacy approval setting is invalid", async () => {
+    const harness = createHarness();
+    const configPath = await configFile({
+      approvalMode: "normal", antigravityRuntime: "acp", antigravityAcpLegacyTurnApproval: "true",
+    });
+    const before = await readFile(configPath, "utf8");
+    const adapter = track(await adapterFor(harness, {}, { configPath }));
+    const onApprovalRequest = vi.fn(async () => ({ behavior: "allow" as const }));
+    await expect(settleWithin(adapter.sendUserMessage(SESSION_A, {
+      text: "test compatibility configuration", files: [], onApprovalRequest,
+    }))).rejects.toThrow(/engine_config_unreadable/);
+    expect(harness.spawnCalls).toHaveLength(0);
+    expect(onApprovalRequest).not.toHaveBeenCalled();
+    expect(await readFile(configPath, "utf8")).toBe(before);
   });
 
   it("bridges session/request_permission to the turn's approval handler with allow_once and reject_once only", async () => {
