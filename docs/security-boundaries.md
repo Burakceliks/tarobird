@@ -1168,7 +1168,7 @@ sweep reaps running shells after an explicit idle timeout ceiling (default 2
 hours without terminal I/O, configurable via `TAROBOT_TERMINAL_IDLE_TIMEOUT_MS`
 between 1 minute and 24 hours).
 
-Platform limit: without bundled `node-pty` (ConPTY), Windows falls back to a
+If the Windows Host cannot start the bundled ConPTY launcher, it falls back to a
 pipe-backed shell that lacks a PTY, so `Ctrl+C` (`SIGINT`) cannot be delivered
 cleanly to foreground commands. See
 [terminal packaging and runtime notes](client/terminal-packaging.md).
