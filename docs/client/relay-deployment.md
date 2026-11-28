@@ -64,6 +64,33 @@ node dist/src/index.js hub relay deploy --host my-vps
 node dist/src/index.js hub relay status --host my-vps
 ```
 
+For a new relay, choose one of these screen transport modes:
+
+- **TCP only (default).** Omit `--screen-udp` and `relay.screenUdp`.
+  Regular connections and screen viewing work over TCP.
+- **TCP + experimental screen UDP.** Pass `--screen-udp <VPS public IPv4>`
+  or set `relay.screenUdp`. The installer adds IPv4 UDP on the shared tunnel
+  port. Allow that UDP port in the VPS cloud security group as well. The
+  existing mTLS tunnel and each host's HTTPS port still use TCP. Compatible
+  endpoints can negotiate UDP at 720p/1080p. 2K and Up to 3K currently use TCP.
+
+Omitting the flag preserves `relay.screenUdp` in the deployment file, including
+any pilot allowlist. When redeploying, use the existing deployment file.
+The CLI reads no interactive input. Add `--human` to dry run or apply for a
+readable plan or receipt. Dry run defaults to JSON and reports the planned
+`screenTransport` and ports. Apply preserves the legacy stdout by default.
+Use `--json` on apply for a single JSON document with the validated relay health
+and `screenUdp` evidence. `screenUdp.configured` records the applied setting.
+`screenUdp.reachableFromOperator` is true for a correlated STUN reply, false
+when no reply was verified, and null when TCP only was configured.
+`screenUdp.media` is `"not-tested"` because deploy starts no screen session.
+
+To verify media, enable **Screen control → UDP boost (experimental)** on the
+controlled computer. In an authorized viewer on another network, open
+**… → Performance overlay → Active route** and check that frames render over
+**UDP · VPS relay**. Report the configuration, reachability and actual media
+results separately.
+
 `--config /private/path/relay-deploy.json` overrides the default. Dry run performs
 local validation and resolves the current Node.js 24 LTS release from the official
 Node.js site; it never connects to SSH or prints private key material. To reproduce

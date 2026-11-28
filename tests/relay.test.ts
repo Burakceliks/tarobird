@@ -1,6 +1,6 @@
 import { RelayTunnels } from "../src/relay/tunnels.js";
 import { hubConfigSchema } from "../src/hub/config.js";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { X509Certificate, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { Agent, request, createServer as createHttpsServer } from "node:https";
@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { Transform } from "node:stream";
 import { connect, createServer as createTlsServer } from "node:tls";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { HubServer } from "../src/hub/server.js";
 import { RelayServer } from "../src/relay/server.js";
@@ -21,6 +22,7 @@ import { loadHubTls } from "../src/hub/tls.js";
 import { enrollTrusted, issueInvite, pairingRequestId, testDevice } from "./helpers/pairing-invite.js";
 import { deployRelay, inspectRemoteRelay, prepareRelayDeployment, resolveRelayRuntime, validateSshHost } from "../src/relay/deploy.js";
 import { relayHosts, relayServerSchema } from "../src/relay/config.js";
+import { ScreenUdpRelay } from "../src/relay/screen-udp.js";
 
 let root: string; let ca: Buffer; let hubPair: { cert: Buffer; key: Buffer }; let relayPair: typeof hubPair; let clientPair: typeof hubPair; let otherClientPair: typeof hubPair;
 beforeAll(async () => {
@@ -556,12 +558,17 @@ test("relay deployment is deterministic, protects tunnel secrets and requires a 
   expect(await prepareRelayDeployment(configFile, bundleFile)).toEqual(plan);
   // One computer: the firewall opens its public port and the tunnel port, as before. Further computers add their own public ports, and nothing else.
   expect(plan.script).toContain("tcp dport { $ssh_port, 443, 7443 } accept");
+  expect(plan.script).not.toContain("udp dport");
   expect("additionalPublic" in (plan.summary.ports as object)).toBe(false);
   const shared = path.join(root, "deployment-shared.json");
   await writeFile(shared, JSON.stringify({ ...config, relay: { ...config.relay, additionalHosts: [{ publicPort: 8444, clientFingerprint256: new X509Certificate(otherClientPair.cert).fingerprint256 }] } }));
   const sharedPlan = await prepareRelayDeployment(shared, bundleFile);
   expect(sharedPlan.script).toContain("tcp dport { $ssh_port, 443, 8444, 7443 } accept");
   expect(sharedPlan.summary.ports).toMatchObject({ public: 443, additionalPublic: [8444], tunnel: 7443 });
+  const udpPlan = await prepareRelayDeployment(shared, bundleFile, undefined, { screenUdpAddress: "192.0.2.10" });
+  expect(udpPlan.script).toContain("tcp dport { $ssh_port, 443, 8444, 7443 } accept");
+  expect(udpPlan.script.match(/udp dport \d+ accept/g)).toEqual(["udp dport 7443 accept"]);
+  execFileSync("bash", ["-n"], { input: udpPlan.script });
   await writeFile(shared, JSON.stringify({ ...config, relay: { ...config.relay, additionalHosts: [{ publicPort: 9877, clientFingerprint256: new X509Certificate(otherClientPair.cert).fingerprint256 }] } }));
   await expect(prepareRelayDeployment(shared, bundleFile)).rejects.toThrow("Relay ports must be distinct");   // 9877 is the default health port
   // The CA file holds one authority per computer, in any order; it must include the one that issued the relay's certificate.
@@ -578,7 +585,7 @@ test("relay deployment is deterministic, protects tunnel secrets and requires a 
   execFileSync("bash", ["-n"], { input: plan.script });
   let calls = 0;
   const receipt = `TAROCUB_DEPLOYED revision=${String(plan.summary.revision)} changed=0 firewallChanged=0\n${JSON.stringify({ service: "tarocub-relay", connected: false, pending: 0, connections: 0, publicPort: 443, tunnelPort: 7443 })}`;
-  expect(await deployRelay("owner@vps.test", plan, async (host, command, input) => { calls++; expect(host).toBe("owner@vps.test"); expect(command).toContain("sudo -n"); expect(command).toContain("$SSH_CONNECTION"); expect(input).toBe(plan.script); return receipt; })).toBe(receipt);
+  expect(await deployRelay("owner@vps.test", plan, async (host, command, input) => { calls++; expect(host).toBe("owner@vps.test"); expect(command).toContain("sudo -n"); expect(command).toContain("$SSH_CONNECTION"); expect(input).toBe(plan.script); return receipt; })).toMatchObject({ output: receipt, health: { connected: false } });
   expect(calls).toBe(1);
   await expect(deployRelay("vps.test", plan, async () => "queued")).rejects.toThrow("receipt");
   for (const host of ["-oProxyCommand=whoami", "host;touch /tmp/injected", "vps\nother", "a$(id)"]) expect(() => validateSshHost(host)).toThrow();
@@ -590,6 +597,66 @@ test("relay deployment is deterministic, protects tunnel secrets and requires a 
   await writeFile(configFile, JSON.stringify({ ...config, relay: { ...config.relay, tls: { ...config.relay.tls, key: "hub.key" } } }));
   await expect(prepareRelayDeployment(configFile, bundleFile)).rejects.toThrow("credentials");
 });
+
+test.skipIf(process.platform === "win32")("normal hub relay CLI preserves TCP and reports UDP reachability separately from media", async () => {
+  const fixture = await mkdtemp(path.join(root, "deploy-cli-"));
+  const udp = await ScreenUdpRelay.listen("127.0.0.1", 0, "127.0.0.1");
+  const tunnelPort = udp.port;
+  const clientFingerprint256 = new X509Certificate(clientPair.cert).fingerprint256;
+  const config = {
+    relay: { serverName: "hub.test", clientFingerprint256, tunnelPort,
+      additionalHosts: [{ publicPort: 8444, clientFingerprint256: new X509Certificate(otherClientPair.cert).fingerprint256 }],
+      tls: { ca: "../ca.pem", cert: "../relay.pem", key: "../relay.key" } },
+    runtime: { version: "24.0.0", x64: "a".repeat(64), arm64: "b".repeat(64) },
+  };
+  const configFile = path.join(fixture, "relay-deploy.json");
+  const health = { service: "tarocub-relay", connected: false, pending: 0, connections: 0, publicPort: 443, tunnelPort };
+  const cli = (allowSsh: boolean, ...args: string[]) => promisify(execFile)(process.execPath,
+    [path.resolve("bin/tarobot.mjs"), "hub", "relay", "deploy", "--host", "vps.test", "--config", configFile, ...args],
+    { env: { ...process.env, PATH: fixture, RELAY_TEST_ALLOW_SSH: allowSsh ? "1" : "0" }, timeout: 10_000 });
+  const enableUdp = ["--screen-udp", "127.0.0.1"];
+  try {
+    await writeFile(configFile, JSON.stringify(config));
+    await writeFile(path.join(fixture, "ssh"), `#!/bin/sh
+test "$RELAY_TEST_ALLOW_SSH" = 1 || exit 99
+revision=$(/usr/bin/sed -n 's/^revision=//p')
+printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revision" '${JSON.stringify(health)}'
+`, { mode: 0o700 });
+    const help = (await cli(false, "--help")).stdout;
+    expect(help).toContain("TCP only (default)");
+    expect(help).toContain("TCP + experimental screen UDP");
+    const plainPlan = JSON.parse((await cli(false, "--dry-run")).stdout);
+    expect(plainPlan).toMatchObject({ screenTransport: "tcp-only", ports: { public: 443, additionalPublic: [8444], tunnel: tunnelPort } });
+    expect(plainPlan.ports).not.toHaveProperty("screenUdp");
+    const tcp = await cli(true);
+    expect(tcp.stderr).toBe("");
+    expect(tcp.stdout).toBe(`TAROCUB_DEPLOYED revision=${plainPlan.revision} changed=0 firewallChanged=0\n${JSON.stringify(health)}\n\n`);
+    expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: false, reachableFromOperator: null, media: "not-tested" } });
+
+    const jsonPlan = JSON.parse((await cli(false, "--dry-run", "--json", ...enableUdp)).stdout);
+    expect(jsonPlan).toMatchObject({ screenTransport: "tcp-with-experimental-screen-udp", ports: { public: 443, additionalPublic: [8444], tunnel: tunnelPort, screenUdp: tunnelPort } });
+    const humanPlan = (await cli(false, "--dry-run", "--human", ...enableUdp)).stdout;
+    expect(humanPlan).toContain("Per-host HTTPS (TCP): 443, 8444");
+    expect(humanPlan).toContain(`Shared tunnel: TCP ${tunnelPort}, screen UDP ${tunnelPort}`);
+    expect(humanPlan).toContain("2K and Up to 3K currently use TCP");
+    await expect(cli(false, "--dry-run", "--screen-udp", "invalid")).rejects.toMatchObject({ code: 1 });
+    await expect(cli(false, "--json", ...enableUdp)).rejects.toMatchObject({ stdout: "", stderr: expect.stringContaining("SSH relay operation failed") });
+    const human = (await cli(true, "--human", ...enableUdp)).stdout;
+    expect(human).toContain("Configured screen transport: TCP + experimental screen UDP");
+    expect(human).toContain("reachable from this operator (STUN reply)");
+    expect(human).toContain("Screen UDP media: not tested");
+    expect(human).toContain("Performance overlay → Active route");
+    const legacyUdp = (await cli(true, ...enableUdp)).stdout;
+    expect(JSON.parse(legacyUdp.trim().split("\n").at(-1)!)).toEqual({ screenUdpReachableFromOperator: true, port: tunnelPort });
+
+    await writeFile(configFile, JSON.stringify({ ...config, relay: { ...config.relay, screenUdp: { address: "127.0.0.1", hosts: [clientFingerprint256] } } }));
+    const savedPlan = JSON.parse((await cli(false, "--dry-run")).stdout);
+    expect(savedPlan.screenTransport).toBe(jsonPlan.screenTransport);
+    expect(savedPlan.revision).not.toBe(jsonPlan.revision);
+    expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: true, port: tunnelPort, reachableFromOperator: true, media: "not-tested" } });
+  } finally { udp.close(); }
+  expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: true, port: tunnelPort, reachableFromOperator: false, media: "not-tested" } });
+}, 30_000);
 
 test("relay exposes only a bounded loopback process health endpoint", async () => {
   const relay = await RelayServer.start({ publicHost: "127.0.0.1", publicPort: 0, tunnelHost: "127.0.0.1", tunnelPort: 0, healthPort: 0, serverName: "hub.test", clientFingerprint256: new X509Certificate(clientPair.cert).fingerprint256, tls: { ...relayPair, ca } });
