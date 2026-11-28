@@ -6,6 +6,7 @@ import { Avatar } from "./Avatar.js";
 import { HubHttpError } from "./http-error.js";
 import { t } from "./i18n.js";
 import "./bot-message-grants.css";
+import { AllLocalBotsMessaging } from "./AllLocalBotsMessaging.js";
 import { CrossHostMessageGrants } from "./CrossHostMessageGrants.js";
 
 const route = "/api/bot-messages/grants";
@@ -26,19 +27,24 @@ type GrantsProps = {
 export function BotMessageGrants(props: GrantsProps) {
   const [scope, setScope] = useState<'local' | 'cross'>('local');
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false);
+  // The one-click row and the list below write the same grants: each re-reads after the other changes them.
+  const [meshKey, setMeshKey] = useState(0), [listKey, setListKey] = useState(0);
   const dirtyChanged = useCallback((value: boolean) => { setDirty(value); props.onDirty(value); }, [props.onDirty]);
   const busyChanged = useCallback((value: boolean) => { setBusy(value); props.onBusy(value); }, [props.onBusy]);
+  // Owner-picked mockup 28 B: no reserved blank line under the tabs; the reason sits on the locked tab instead,
+  // next to the 「有未保存的修改」 mark beside 发起方 Bot.
+  const lockHint = t("保存或放弃修改后，可以切换授权范围。");
   return <div className="message-grants-settings">
     <div className="message-grants-scopes" role="group" aria-label={t("授权范围")}>
-      <button type="button" aria-pressed={scope === 'local'} disabled={busy || dirty && scope !== 'local'} onClick={() => setScope('local')}>{t("本机")}</button>
-      <button type="button" aria-pressed={scope === 'cross'} disabled={busy || dirty && scope !== 'cross'} onClick={() => setScope('cross')}>{t("跨主机")}</button>
+      <button type="button" aria-pressed={scope === 'local'} disabled={busy || dirty && scope !== 'local'} title={dirty && scope !== 'local' ? lockHint : undefined} onClick={() => setScope('local')}>{t("本机")}</button>
+      <button type="button" aria-pressed={scope === 'cross'} disabled={busy || dirty && scope !== 'cross'} title={dirty && scope !== 'cross' ? lockHint : undefined} onClick={() => setScope('cross')}>{t("跨主机")}</button>
     </div>
-    <p className="message-grants-hint" style={{ visibility: dirty ? 'visible' : 'hidden' }} aria-hidden={!dirty}>{t("保存或放弃修改后，可以切换授权范围。")}</p>
-    {scope === 'local' ? <LocalBotMessageGrants {...props} onDirty={dirtyChanged} onBusy={busyChanged}/> : <CrossHostMessageGrants {...props} onDirty={dirtyChanged} onBusy={busyChanged}/>}
+    {scope === 'local' && props.online && <AllLocalBotsMessaging connection={props.connection} active={props.active} refreshKey={meshKey} disabled={dirty || busy} onChanged={() => setListKey(key => key + 1)}/>}
+    {scope === 'local' ? <LocalBotMessageGrants {...props} refreshKey={listKey} onSaved={() => setMeshKey(key => key + 1)} onDirty={dirtyChanged} onBusy={busyChanged}/> : <CrossHostMessageGrants {...props} onDirty={dirtyChanged} onBusy={busyChanged}/>}
   </div>;
 }
 
-function LocalBotMessageGrants({ connection, initialBotId, active, online, onDirty, onBusy }: GrantsProps) {
+function LocalBotMessageGrants({ connection, initialBotId, active, online, onDirty, onBusy, refreshKey = 0, onSaved }: GrantsProps & { refreshKey?: number; onSaved?: () => void }) {
   const [view, setView] = useState<BotMessageGrantsSnapshot>();
   const [selected, setSelected] = useState(initialBotId ?? ""), [query, setQuery] = useState("");
   const [edits, setEdits] = useState<Record<string, boolean>>({});
@@ -98,6 +104,7 @@ function LocalBotMessageGrants({ connection, initialBotId, active, online, onDir
     window.addEventListener("focus", visible); document.addEventListener("visibilitychange", visible);
     return () => { clearInterval(timer); window.removeEventListener("focus", visible); document.removeEventListener("visibilitychange", visible); };
   }, [active, online, refresh]);
+  useEffect(() => { if (refreshKey && active && online) void refresh(); }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
     if (!view || writing.current || manualRead.current || !dirty || stale || uncertain || error || !online) return;
     const command = { operation: "local-message-grants" as const, sourceBot: selected, revision: view.revision,
@@ -115,7 +122,7 @@ function LocalBotMessageGrants({ connection, initialBotId, active, online, onDir
       if (!mounted.current) return;
       if (command.changes.some(change => change.targetBot === selected && !fresh.selfTargetSupported || allows(fresh, selected, change.targetBot) !== change.allowed)) {
         writeFailure.current = true; setStale(true); setError(t("授权又发生了变化，请重新载入后核对。"));
-      } else { adopt(fresh); setNotice(t("已保存，并从主机核对生效。")); }
+      } else { adopt(fresh); setNotice(t("已保存，并从主机核对生效。")); onSaved?.(); }
     } catch (failure) {
       if (!mounted.current) return;
       writeFailure.current = true;

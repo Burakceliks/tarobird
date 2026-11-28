@@ -12,7 +12,7 @@ const route = "/api/bot-messages/grants";
  * It uses the existing per-source `local-message-grants` command with the Host's current revision, adds only the
  * missing grants (existing ones and self-grants are untouched), and confirms the result with a fresh read.
  * Revoking stays in Settings → Bot 消息授权. Owner-only; the caller decides when to show it. */
-export function AllLocalBotsMessaging({ connection, active, refreshKey }: { connection: HubConnection; active: boolean; refreshKey: number }) {
+export function AllLocalBotsMessaging({ connection, active, refreshKey, disabled = false, onChanged }: { connection: HubConnection; active: boolean; refreshKey: number; disabled?: boolean; onChanged?: () => void }) {
   const [view, setView] = useState<BotMessageGrantsSnapshot>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -67,6 +67,7 @@ export function AllLocalBotsMessaging({ connection, active, refreshKey }: { conn
       setView(fresh);
       if (missingLocalGrants(fresh).length) throw new Error("grants_changed");
       setNotice(t("已开通：本机 {0} 个 Bot 可以相互发消息。", fresh.bots.length));
+      onChanged?.();
     } catch (failure) {
       if (!mounted.current) return;
       const reason = failure instanceof Error && failure.message === "grants_changed" ? t("授权又发生了变化，请重新载入后核对。") : errorText(failure);
@@ -84,7 +85,7 @@ export function AllLocalBotsMessaging({ connection, active, refreshKey }: { conn
         <strong>{done ? t("本机所有 Bot 已相互通信") : t("本机所有 Bot 相互通信")}</strong>
         <small>{t("本机 {0} 个 Bot · 已开通 {1}/{2} 条授权", counts.bots, counts.allowed, counts.total)}</small>
       </span>
-      {!done && <button type="button" className="workspace-mesh-btn" disabled={busy} onClick={() => void run()}>{busy ? t("正在开通…") : t("一键开通")}</button>}
+      {!done && <button type="button" className="workspace-mesh-btn" disabled={busy || disabled} title={disabled && !busy ? t("保存或放弃下方的修改后，可以一键开通。") : undefined} onClick={() => void run()}>{busy ? t("正在开通…") : t("一键开通")}</button>}
     </div>
     {(error || notice) && <p className={`workspace-mesh-feedback${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>{error || notice}</p>}
   </div>;

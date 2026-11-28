@@ -7307,5 +7307,6 @@
   "暂时无法读取任务状态，请刷新。": "Task status could not be read. Refresh to try again.",
   "上次采样于 {0}（{1}）": "Last sampled at {0} ({1})",
   "旧读数": "Previous reading",
-  "右侧面板": "Side panels"
+  "右侧面板": "Side panels",
+  "保存或放弃下方的修改后，可以一键开通。": "Save or discard the changes below to turn this on."
 }

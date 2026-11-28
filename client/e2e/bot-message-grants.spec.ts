@@ -523,9 +523,11 @@ test("save feedback stays visible beside the action after scrolling a long mobil
 test("the first checkbox edit does not move the remaining targets under the pointer",async({page})=>{
   const f=await fixture(page),p=panel(page);
   try {
-    const beta=p.getByRole("checkbox",{name:"允许 研究助手 → 复核助手",exact:true});
+    const beta=p.getByRole("checkbox",{name:"允许 研究助手 → 复核助手",exact:true}),offline=p.getByRole("checkbox",{name:"允许 研究助手 → 离线资料助手",exact:true});
+    // Bring the target fully on screen first, so Playwright's own scroll-into-view on check() is not mistaken for a layout shift.
+    await offline.scrollIntoViewIfNeeded();
     const before=await beta.boundingBox();
-    await p.getByRole("checkbox",{name:"允许 研究助手 → 离线资料助手",exact:true}).check();
+    await offline.check();
     await expect.poll(async()=>Math.abs((await beta.boundingBox())!.y-before!.y)).toBeLessThanOrEqual(1);
   }finally{await f.close();}
 });
@@ -685,6 +687,29 @@ test("Bot 通信 tab: one click lets every local Bot message every other local B
       if (source !== target) expect(pairs.has(`${source}>${target}`)).toBe(true);
       else expect(pairs.has(`${source}>${target}`)).toBe(false);
     }
+  } finally { await f.close(); }
+});
+
+test("Settings Bot 消息授权: the local tab opens with the one-click row, no blank band, and stays in step with the list", async ({ page }) => {
+  const f = await fixture(page);
+  try {
+    const mesh = page.locator(".message-grants-settings > .workspace-mesh");
+    await expect(mesh).toContainText("本机所有 Bot 相互通信");
+    await expect(mesh).toContainText("已开通 1/6 条授权");
+    // Owner-picked mockup 28 B: the row sits right under the tabs instead of an empty reserved line.
+    const gap = await page.evaluate(() => document.querySelector(".message-grants-settings > .workspace-mesh")!.getBoundingClientRect().top - document.querySelector(".message-grants-scopes")!.getBoundingClientRect().bottom);
+    expect(gap).toBeLessThanOrEqual(13);
+    // While the list below has unsaved choices, the one-click row waits.
+    const gamma = panel(page).locator('.message-grants-target[data-bot-id="gamma"] input');
+    await gamma.check();
+    await expect(mesh.getByRole("button", { name: "一键开通", exact: true })).toBeDisabled();
+    await panel(page).getByRole("button", { name: "放弃修改", exact: true }).click();
+    await expect(mesh.getByRole("button", { name: "一键开通", exact: true })).toBeEnabled();
+    // One click: the list below re-reads and shows every local recipient checked.
+    await mesh.getByRole("button", { name: "一键开通", exact: true }).click();
+    await expect(mesh).toContainText("本机所有 Bot 已相互通信");
+    await expect(panel(page).locator('.message-grants-target[data-bot-id="beta"] input')).toBeChecked();
+    await expect(gamma).toBeChecked();
   } finally { await f.close(); }
 });
 
