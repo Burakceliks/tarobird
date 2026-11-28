@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
-import { setImmediate } from 'node:timers/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { spawnNativeTerminal } from '../dist/src/hub/native-terminal.js';
 
@@ -107,21 +107,33 @@ async function verify() {
     return;
   }
   // Capture the expected launcher diagnostic from the deliberately invalid shell.
-  execFileSync(process.execPath, [script, '--verify-startup-fallback'], { timeout: 4_000, windowsHide: true });
+  execFileSync(process.execPath, [script, '--verify-startup-fallback'], { stdio: 'pipe', timeout: 4_000, windowsHide: true });
   const watched = ['MessagePort', 'PipeWrap', 'ProcessWrap'];
   const counts = () => watched.map(name => process.getActiveResourcesInfo().filter(kind => kind === name).length);
+  // Materialize the verifier's own standard streams before counting libuv handles.
+  void process.stdout;
+  void process.stderr;
   const baseline = counts();
+  async function assertReleased(operation) {
+    // ChildProcess 'close' can precede the final libuv close callbacks on Windows.
+    const deadline = performance.now() + 500;
+    let current = counts();
+    while (current.some((count, i) => count > baseline[i]) && performance.now() < deadline) {
+      await delay(10);
+      current = counts();
+    }
+    assert(current.every((count, i) => count <= baseline[i]),
+      `Native terminal resources remained after ${operation}: ${watched} baseline=${baseline} current=${current}`);
+  }
   for (let round = 0; round < 3; round += 1) {
     await verifyNaturalExit();
-    await setImmediate();
-    assert.deepEqual(counts(), baseline, 'Native terminal resources remained after natural exit');
+    await assertReleased('natural exit');
   }
   const consoleProbe = await start(process.execPath, [script, '--verify-console-streams']);
   assert.equal(await consoleProbe.exit, 0, consoleProbe.output());
   assert(consoleProbe.output().includes('ConPTY 终端'), consoleProbe.output());
   await verifyExplicitClose();
-  await setImmediate();
-  assert.deepEqual(counts(), baseline, 'Native terminal resources remained after explicit close');
+  await assertReleased('explicit close');
 }
 
 if (process.argv[2] === '--verify-console-streams') {
