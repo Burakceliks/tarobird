@@ -48,6 +48,7 @@ extern "system" {
     fn DeleteProcThreadAttributeList(list: *mut c_void);
     fn TerminateJobObject(job: Handle, exit_code: u32) -> i32;
     fn GetStdHandle(index: u32) -> Handle;
+    fn SetStdHandle(index: u32, handle: Handle) -> i32;
     fn PeekNamedPipe(
         pipe: Handle,
         buffer: Handle,
@@ -356,12 +357,12 @@ fn process_control(
 }
 
 fn supervise(
+    control: Handle,
     shell: &OwnedHandle,
     job: &OwnedHandle,
     console: &PseudoConsole,
     input: &Sender<Vec<u8>>,
 ) -> Result<u32, String> {
-    let control = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
     let mut frames = Vec::new();
     let mut buffer = [0u8; 8192];
     let mut wait_ms = 0;
@@ -420,6 +421,15 @@ pub fn run_terminal(args: &[OsString]) -> Result<u32, String> {
     }
 
     let readiness = ReadinessPipe::open()?;
+    // Conhost can read the launcher's redirected stdin during console creation.
+    // Retain that pipe for our control frames and keep it out of the console's stdio.
+    let control = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if control.is_null() || control as isize == -1 {
+        return Err("terminal control pipe missing".into());
+    }
+    if unsafe { SetStdHandle(STD_INPUT_HANDLE, null_mut()) } == 0 {
+        return Err(error("SetStdHandle"));
+    }
     let job = create_kill_on_close_job()?;
     let (input_read, mut input_write) = pipe()?;
     let (mut output_read, output_write) = pipe()?;
@@ -456,7 +466,7 @@ pub fn run_terminal(args: &[OsString]) -> Result<u32, String> {
         // start_shell attached the console in CreateProcessW, assigned the
         // suspended shell to the job and successfully resumed its thread.
         readiness.send_ready()?;
-        supervise(&shell, &job, &console, &send)
+        supervise(control, &shell, &job, &console, &send)
     });
     drop(send);
     drop(job);
