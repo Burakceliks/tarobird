@@ -116,12 +116,18 @@ async function verify() {
     await setImmediate();
     assert.deepEqual(counts(), baseline, 'Native terminal resources remained after natural exit');
   }
+  const consoleProbe = await start(process.execPath, [script, '--verify-console-streams']);
+  assert.equal(await consoleProbe.exit, 0, consoleProbe.output());
+  assert(consoleProbe.output().includes('ConPTY 终端'), consoleProbe.output());
   await verifyExplicitClose();
   await setImmediate();
   assert.deepEqual(counts(), baseline, 'Native terminal resources remained after explicit close');
 }
 
-if (process.argv[2] === '--tree-member') {
+if (process.argv[2] === '--verify-console-streams') {
+  assert(process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY);
+  process.stdout.write('ConPTY 终端');
+} else if (process.argv[2] === '--tree-member') {
   await runTreeMember(process.argv[3]);
 } else if (process.argv[2] === '--verify-startup-fallback') {
   await verifyStartupFallback();

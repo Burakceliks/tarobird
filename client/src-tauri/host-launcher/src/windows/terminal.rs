@@ -228,6 +228,9 @@ fn start_shell(
     let mut attributes = Attributes::new(console)?;
     let mut startup: StartupInfoEx = unsafe { zeroed() };
     startup.base.cb = size_of::<StartupInfoEx>() as u32;
+    // The launcher has redirected stdio. Give the shell its ConPTY streams
+    // instead of the launcher's control, output and diagnostic pipes.
+    startup.base.flags = STARTF_USESTDHANDLES;
     startup.attributes = attributes.pointer();
     let mut parameters = wide(
         &command
