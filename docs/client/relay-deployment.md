@@ -66,18 +66,27 @@ node dist/src/index.js hub relay status --host my-vps
 
 For a new relay, choose one of these screen transport modes:
 
-- **TCP only (default).** Omit `--screen-udp` and `relay.screenUdp`.
-  Regular connections and screen viewing work over TCP.
+- **TCP only (default).** Choose 1 or press Enter at the terminal prompt.
+  For an explicit non-interactive choice, pass `--tcp-only` with a deployment
+  file that omits `relay.screenUdp`. Regular connections and screen viewing use TCP.
 - **TCP + experimental screen UDP.** Pass `--screen-udp <VPS public IPv4>`
   or set `relay.screenUdp`. The installer adds IPv4 UDP on the shared tunnel
   port. Allow that UDP port in the VPS cloud security group as well. The
   existing mTLS tunnel and each host's HTTPS port still use TCP. Compatible
   endpoints can negotiate UDP at 720p/1080p. 2K and Up to 3K currently use TCP.
 
-Omitting the flag preserves `relay.screenUdp` in the deployment file, including
-any pilot allowlist. When redeploying, use the existing deployment file.
-The CLI reads no interactive input. Add `--human` to dry run or apply for a
-readable plan or receipt. Dry run defaults to JSON and reports the planned
+An interactive apply asks before opening SSH when there is no transport flag or
+`relay.screenUdp` setting. Choose 2 to enter the VPS public IPv4 address, or
+press q, Ctrl+C or Ctrl+D to cancel before deployment. Redirected input or
+output, dry run, `--json`, an explicit transport flag and saved `relay.screenUdp`
+all skip the prompt. Without a selection or saved setting, non-interactive apply
+uses TCP. When redeploying, use the existing deployment file. Pass
+`--tcp-only` to skip the prompt on a terminal redeploy of an existing TCP
+configuration. A saved UDP setting and its pilot allowlist are retained.
+`--tcp-only` rejects that configuration so it cannot disable UDP by accident.
+
+Add `--human` to dry run or apply for a readable plan or receipt.
+Dry run defaults to JSON and reports the planned
 `screenTransport` and ports. Apply preserves the legacy stdout by default.
 Use `--json` on apply for a single JSON document with the validated relay health
 and `screenUdp` evidence. `screenUdp.configured` records the applied setting.

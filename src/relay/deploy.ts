@@ -37,10 +37,16 @@ function encodedFile(name: string, content: string | Buffer): string {
   // Names are fixed by this module. Data can never become shell syntax.
   return `base64 --decode > "$stage/${name}" <<'TAROCUB_DATA'\n${Buffer.from(content).toString("base64")}\nTAROCUB_DATA\n`;
 }
-export async function prepareRelayDeployment(configFile: string, bundleFile: string, fetcher: Fetch = globalThis.fetch, options?: { screenUdpAddress?: string }) {
+export async function prepareRelayDeployment(configFile: string, bundleFile: string, fetcher: Fetch = globalThis.fetch, options?: {
+  screenUdpAddress?: string;
+  tcpOnly?: boolean;
+  selectScreenUdpAddress?: () => Promise<string | undefined>;
+}) {
   const config = relayDeploymentSchema.parse(JSON.parse(await readFile(configFile, "utf8")));
   const relay = config.relay;
-  if (options?.screenUdpAddress) relay.screenUdp = relayScreenUdpSchema.parse({ ...relay.screenUdp, address: options.screenUdpAddress });
+  if (options?.tcpOnly && relay.screenUdp) throw new Error("--tcp-only conflicts with relay.screenUdp in the deployment file.");
+  const screenUdpAddress = options?.screenUdpAddress ?? (relay.screenUdp || options?.tcpOnly ? undefined : await options?.selectScreenUdpAddress?.());
+  if (screenUdpAddress) relay.screenUdp = relayScreenUdpSchema.parse({ ...relay.screenUdp, address: screenUdpAddress });
   const runtime = config.runtime ?? await resolveRelayRuntime(fetcher);
   if (relay.screenUdp && config.peerRelay?.port === relay.tunnelPort) throw new Error("Screen UDP and the peer relay need separate UDP ports");
   if (relay.publicHost !== "0.0.0.0" || relay.tunnelHost !== "0.0.0.0") throw new Error("Deployment expects IPv4 public listeners on 0.0.0.0");
@@ -249,7 +255,10 @@ export const runRelaySsh: SshRunner = (host, command, input) => new Promise((res
   const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error("SSH relay operation timed out")); }, 15 * 60_000); timer.unref();
   child.on("close", (code) => { clearTimeout(timer); if (code === 0) resolve(output); else reject(new Error(`SSH relay operation failed (${code}): ${error}`)); });
 });
-export async function deployRelay(host: string, plan: Awaited<ReturnType<typeof prepareRelayDeployment>>, runner: SshRunner = runRelaySsh) {
+export async function deployRelay(host: string, plan: Awaited<ReturnType<typeof prepareRelayDeployment>>, runner: SshRunner = runRelaySsh): Promise<string> {
+  return (await deployRelayWithReceipt(host, plan, runner)).output;
+}
+export async function deployRelayWithReceipt(host: string, plan: Awaited<ReturnType<typeof prepareRelayDeployment>>, runner: SshRunner = runRelaySsh) {
   validateSshHost(host);
   // SSH_CONNECTION is evaluated only on the remote host, before sudo strips it.
   const output = await runner(host, "set -- $SSH_CONNECTION; test -n \"$4\" || exit 1; if test \"$(id -u)\" = 0; then TAROCUB_SSH_PORT=$4 bash -s; else sudo -n env TAROCUB_SSH_PORT=$4 bash -s; fi", plan.script);

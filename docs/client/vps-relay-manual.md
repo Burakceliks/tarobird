@@ -520,7 +520,10 @@ all of them while it lasts, as it could for the one before.
 
 For a new relay, choose **TCP only (default)** or **TCP + experimental screen
 UDP**. TCP alone supports regular connections and screen viewing. For UDP, use a
-compatible relay, Host and viewer. On a dedicated relay, add
+compatible relay, Host and viewer. On a dedicated relay, interactive apply asks
+before SSH when no mode is specified. Press 1 or Enter for TCP, 2 to enter the
+VPS public IPv4, or q to cancel. Automation can omit UDP configuration or
+explicitly pass `--tcp-only` for a TCP deployment. For UDP, add
 `--screen-udp <VPS public IPv4>` to `hub relay deploy`. Use `--dry-run --human`
 to check the selected mode and ports. The installer adds IPv4 UDP on the shared
 tunnel port. Open **UDP on that same port** in the cloud security group. Per-host

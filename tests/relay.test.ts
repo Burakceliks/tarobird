@@ -585,7 +585,7 @@ test("relay deployment is deterministic, protects tunnel secrets and requires a 
   execFileSync("bash", ["-n"], { input: plan.script });
   let calls = 0;
   const receipt = `TAROCUB_DEPLOYED revision=${String(plan.summary.revision)} changed=0 firewallChanged=0\n${JSON.stringify({ service: "tarocub-relay", connected: false, pending: 0, connections: 0, publicPort: 443, tunnelPort: 7443 })}`;
-  expect(await deployRelay("owner@vps.test", plan, async (host, command, input) => { calls++; expect(host).toBe("owner@vps.test"); expect(command).toContain("sudo -n"); expect(command).toContain("$SSH_CONNECTION"); expect(input).toBe(plan.script); return receipt; })).toMatchObject({ output: receipt, health: { connected: false } });
+  expect(await deployRelay("owner@vps.test", plan, async (host, command, input) => { calls++; expect(host).toBe("owner@vps.test"); expect(command).toContain("sudo -n"); expect(command).toContain("$SSH_CONNECTION"); expect(input).toBe(plan.script); return receipt; })).toBe(receipt);
   expect(calls).toBe(1);
   await expect(deployRelay("vps.test", plan, async () => "queued")).rejects.toThrow("receipt");
   for (const host of ["-oProxyCommand=whoami", "host;touch /tmp/injected", "vps\nother", "a$(id)"]) expect(() => validateSshHost(host)).toThrow();
@@ -656,6 +656,103 @@ printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revi
     expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: true, port: tunnelPort, reachableFromOperator: true, media: "not-tested" } });
   } finally { udp.close(); }
   expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: true, port: tunnelPort, reachableFromOperator: false, media: "not-tested" } });
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a terminal operator chooses or cancels before SSH apply", async ({ skip }) => {
+  const pty = await import("node-pty").catch(() => undefined);
+  if (!pty) return skip("Optional node-pty runtime unavailable");
+  const fixture = await mkdtemp(path.join(root, "deploy-tty-"));
+  const udp = await ScreenUdpRelay.listen("127.0.0.1", 0, "127.0.0.1");
+  const configFile = path.join(fixture, "relay-deploy.json");
+  const sshInput = path.join(fixture, "ssh-input");
+  const probeFixture = path.join(fixture, "loopback-probe.mjs");
+  const fingerprint = new X509Certificate(clientPair.cert).fingerprint256;
+  const config = {
+    relay: { serverName: "hub.test", clientFingerprint256: fingerprint, tunnelPort: udp.port,
+      tls: { ca: "../ca.pem", cert: "../relay.pem", key: "../relay.key" } },
+    runtime: { version: "24.0.0", x64: "a".repeat(64), arm64: "b".repeat(64) },
+  };
+  const health = { service: "tarocub-relay", connected: false, pending: 0, connections: 0, publicPort: 443, tunnelPort: udp.port };
+  const publicExample = "8.8.8.8";
+  const noSsh = () => expect(stat(sshInput)).rejects.toMatchObject({ code: "ENOENT" });
+  const run = async (args: string[], answers: Array<[prompt: string, answer: string]> = []) => {
+    await rm(sshInput, { force: true });
+    const term = pty.spawn(process.execPath, ["--import", probeFixture, path.resolve("bin/tarobot.mjs"),
+      "hub", "relay", "deploy", "--host", "vps.test", "--config", configFile, ...args],
+    { env: { ...process.env, PATH: fixture, TERM: "dumb", RELAY_TEST_SSH_INPUT: sshInput } });
+    let output = "";
+    let exitCode: number | undefined;
+    term.onData(chunk => { output += chunk; });
+    term.onExit(event => { exitCode = event.exitCode; });
+    try {
+      let cursor = 0;
+      for (const [prompt, answer] of answers) {
+        await expect.poll(() => output.indexOf(prompt, cursor)).toBeGreaterThanOrEqual(0);
+        cursor = output.indexOf(prompt, cursor) + prompt.length;
+        await noSsh();
+        term.write(answer);
+      }
+      await expect.poll(() => exitCode).toBeDefined();
+      if (!answers.length) expect(output).not.toContain("Choose screen transport before applying");
+      return { exitCode, output };
+    } finally {
+      if (exitCode === undefined) term.kill();
+    }
+  };
+  const installedConfig = async () => {
+    const script = await readFile(sshInput, "utf8");
+    const payload = /base64 --decode > "\$stage\/relay\.json" <<'TAROCUB_DATA'\n([^\n]+)\n/.exec(script);
+    expect(payload).not.toBeNull();
+    return JSON.parse(Buffer.from(payload![1]!, "base64").toString());
+  };
+  try {
+    await writeFile(configFile, JSON.stringify(config));
+    await writeFile(path.join(fixture, "ssh"), `#!/bin/sh
+/bin/cat > "$RELAY_TEST_SSH_INPUT"
+revision=$(/usr/bin/sed -n 's/^revision=//p' "$RELAY_TEST_SSH_INPUT")
+printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revision" '${JSON.stringify(health)}'
+`, { mode: 0o700 });
+    // Give the prompt a syntactically public address, while constraining every
+    // subprocess UDP connection to the synthetic loopback relay.
+    await writeFile(probeFixture, `import { Socket } from 'node:dgram';
+const connect = Socket.prototype.connect;
+Socket.prototype.connect = function (port, address, callback) {
+  if (port !== ${udp.port} || ![${JSON.stringify(publicExample)}, '127.0.0.1'].includes(address)) throw new Error('Unexpected UDP endpoint');
+  return connect.call(this, port, '127.0.0.1', callback);
+};
+`);
+    const choice = "Screen transport [1/2, Enter for 1, q to cancel]";
+    const address = "VPS public IPv4 [q to cancel]";
+    const tcp = await run([], [[choice, "invalid\r"], [choice, "\r"]]);
+    expect(tcp).toMatchObject({ exitCode: 0, output: expect.stringContaining("Configured screen transport: TCP only") });
+    expect(tcp.output).toContain("Enter 1, 2 or q.");
+    expect(await installedConfig()).not.toHaveProperty("screenUdp");
+    const chosenUdp = await run(["--human"], [[choice, "2\r"], [address, "not-an-ip\r"], [address, "10.1.2.3\r"], [address, publicExample + "\r"]]);
+    expect(chosenUdp).toMatchObject({ exitCode: 0, output: expect.stringContaining("reachable from this operator (STUN reply)") });
+    expect(chosenUdp.output.match(/Enter a public IPv4 address for the VPS/g)).toHaveLength(2);
+    expect(await installedConfig()).toMatchObject({ screenUdp: { address: publicExample } });
+    for (const answers of [
+      [[choice, "q\r"]],
+      [[choice, "2\r"], [address, "\u0003"]],
+      [[choice, "\u0004"]],
+    ] as Array<Array<[string, string]>>) {
+      expect(await run([], answers)).toMatchObject({ exitCode: 130, output: expect.stringContaining("Relay deployment cancelled") });
+      await noSsh();
+    }
+    expect((await run(["--dry-run"])).exitCode).toBe(0);
+    await noSsh();
+    expect(JSON.parse((await run(["--json"])).output)).toMatchObject({ screenUdp: { configured: false } });
+    expect((await run(["--tcp-only"])).exitCode).toBe(0);
+    expect(await installedConfig()).not.toHaveProperty("screenUdp");
+    expect((await run(["--screen-udp", "127.0.0.1"])).exitCode).toBe(0);
+    expect(await installedConfig()).toMatchObject({ screenUdp: { address: "127.0.0.1" } });
+    const saved = { address: "127.0.0.1", hosts: [fingerprint] };
+    await writeFile(configFile, JSON.stringify({ ...config, relay: { ...config.relay, screenUdp: saved } }));
+    expect((await run([])).exitCode).toBe(0);
+    expect(await installedConfig()).toMatchObject({ screenUdp: saved });
+    expect((await run(["--tcp-only"])).exitCode).toBe(1);
+    await noSsh();
+  } finally { udp.close(); }
 }, 30_000);
 
 test("relay exposes only a bounded loopback process health endpoint", async () => {
