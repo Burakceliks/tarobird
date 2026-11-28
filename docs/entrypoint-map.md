@@ -2199,7 +2199,10 @@ and the existing network/run/delete suites listed in that audit.
   and desktop notices; the worker rechecks queued choices and desktop resolves
   consent/privacy again immediately before native IPC. System settings are routed
   through `notification-system-settings.ts` and fixed native destinations.
-  Tests: `notification-content`, `hub-notification-options`,
+  On macOS, Settings stays dismissible while awaiting system authorization.
+  Closing Settings abandons that enable attempt. A retry reads the current OS
+  permission before saving the latest device preferences.
+  Tests: `desktop-notification-permission`, `notification-content`, `hub-notification-options`,
   `connection-independent-sync`, browser `notification-design`,
   `notification-readiness`, `settings-notifications`, `desktop-notifications`.
   [Design, compatibility and acceptance](client/notification-design-2026-10-27.md).

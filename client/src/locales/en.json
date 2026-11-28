@@ -1534,6 +1534,7 @@
   "已保存的修改仍然有效。重新检查可获取主机上的最新设置。": "Saved changes still apply. Check again to get the latest settings from the host.",
   "未能读取主机上的通知设置，请重试。": "Could not read notification settings from the host. Please try again.",
   "正在读取通知设置…": "Loading notification settings…",
+  "正在等待系统通知授权…": "Waiting for system notification permission…",
   "当前离线，已保存的设置仍然保留。连接恢复后可修改。": "Offline. Saved settings are kept. Reconnect to make changes.",
   "如何开启提醒": "How to enable notifications",
   "哪些消息会提醒我": "When will I be notified?",
