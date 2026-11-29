@@ -143,12 +143,14 @@ export function publicPlanPreview(entries: readonly RunEntry[], run: RunSummary)
     const parsed = runEntrySchema.safeParse(entry);
     if (!parsed.success || parsed.data.status === "error" || parsed.data.revision > run.revision) continue;
     const plan = parseRunPlan(parsed.data.input);
-    if (!plan.items.length) continue;
+    // Confirmed native snapshots replace the current checklist, including an
+    // empty list after the last item was removed.
+    if (!plan.items.length && parsed.data.name !== "native-todo") continue;
     if (!best || parsed.data.revision > best.revision || (parsed.data.revision === best.revision && parsed.data.seq > best.seq)) {
       best = { revision: parsed.data.revision, seq: parsed.data.seq, plan };
     }
   }
-  if (!best) return;
+  if (!best?.plan.items.length) return;
   return {
     version: 1 as const,
     runId: run.id,

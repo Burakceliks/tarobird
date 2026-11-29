@@ -2,6 +2,10 @@ import type { HOST_EN } from "./host-en.js";
 
 /** Japanese Host/Gateway/Core message catalog (Chinese source key -> Japanese text). */
 export const HOST_JA: Record<keyof typeof HOST_EN, string> = {
+  "请先在当前对话发送一条消息，再使用 OMP Fast Mode。": "OMP Fast Mode を使う前に、この会話でメッセージを送信してください。",
+  "当前 OMP 会话未提供 Fast Mode 命令。": "この OMP セッションでは Fast Mode コマンドを利用できません。",
+  "当前会话已经压缩，没有新的内容可压缩。": "このセッションはすでに圧縮されています。新たに圧縮できる内容はありません。",
+  "当前会话没有足够的内容可压缩。": "このセッションにはまだ圧縮できる内容がありません。",
   "用法：{0}": "使い方：{0}",
   // src/core/locale.ts
   "已停止。": "停止しました。",
