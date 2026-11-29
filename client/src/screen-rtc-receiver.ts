@@ -64,7 +64,11 @@ export class ScreenRtcReceiver {
   private async run() {
     let lastFailure: RtcFailure = "signaling";
     const { id: sessionId, generation } = this.join.session;
-    for (const mode of screenRtcModeSchema.options) {
+    const order = screenRtcModeSchema.options;
+    // Only a Host that confirmed the viewer's declared media alternate may
+    // put relay first. A failed attempt still retires before trying direct ICE.
+    const modes: ScreenRtcMode[] = this.join.rtcRelayFirst ? ["relay", ...order.filter(mode => mode !== "relay")] : order;
+    for (const mode of modes) {
       if (this.life.signal.aborted) break;
       let nonce: string | undefined;
       let a: Attempt | undefined;
