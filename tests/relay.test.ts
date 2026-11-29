@@ -131,12 +131,14 @@ test("an old TCP tunnel and a UDP-capable tunnel share one relay port", async ()
   } finally { downstream?.destroy(); control.destroy(); pilot.stop(); await relay.close(); await hub.close(); }
 });
 
-test("a mapped TCP port forwards traffic when the UDP advertisement names the internal port", async () => {
+test.each(["explicit", "auto"])("a mapped TCP ingress uses its %s UDP alternate when the advertisement names the internal port", async mode => {
   const hub = await HubServer.start({ stateDir: path.join(root, "udp-tcp-mapped"), tls: hubPair });
   const clientFingerprint256 = new X509Certificate(clientPair.cert).fingerprint256;
-  const relay = await RelayServer.start({ publicHost: "127.0.0.1", publicPort: 0, tunnelHost: "127.0.0.1", tunnelPort: 0,
+  const options = { publicHost: "127.0.0.1", publicPort: 0, tunnelHost: "127.0.0.1", tunnelPort: 0,
     serverName: "hub.test", clientFingerprint256, tls: { ...relayPair, ca },
-    screenUdp: { address: "127.0.0.1", hosts: [clientFingerprint256] } });
+    screenUdp: { address: "127.0.0.1", hosts: [clientFingerprint256] } };
+  const relay = await RelayServer.start(options);
+  const alternate = await RelayServer.start({ ...options, tls: { ...alternateRelayPair, ca } });
   const connections = new Set<Socket>();
   const mapping = createServer(external => {
     const internal = tcpConnect({ host: "127.0.0.1", port: relay.status.tunnelPort });
@@ -148,21 +150,32 @@ test("a mapped TCP port forwards traffic when the UDP advertisement names the in
     }
   });
   await new Promise<void>(resolve => mapping.listen(0, "127.0.0.1", resolve));
-  const tunnel = new RelayTunnel({ host: "127.0.0.1", port: (mapping.address() as { port: number }).port, servername: "relay.test",
-    tls: { ...clientPair, ca }, targetHost: "127.0.0.1", targetPort: port(hub.url) });
-  tunnel.start();
+  const route = { host: "127.0.0.1", servername: "relay.test", targetHost: "127.0.0.1", targetPort: port(hub.url),
+    tls: { ca: path.join(root, "ca.pem"), cert: path.join(root, "client.pem"), key: path.join(root, "client.key") } };
+  const fleet = await RelayTunnels.load({ host: route.targetHost, port: route.targetPort, tls: hubPair, tlsListeners: [],
+    relays: [{ ...route, id: "mapped", port: (mapping.address() as { port: number }).port,
+      screenUdpFallbackRelayId: mode === "explicit" ? "alternate" : undefined },
+      { ...route, id: "alternate", port: alternate.status.tunnelPort, servername: "alternate.test" }] });
+  const mapped = fleet.entries.find(entry => entry.id === "mapped")!.tunnel;
+  fleet.start();
   try {
     expect(relay.status.screenUdp?.listening).toBe(true);
-    await expect.poll(() => tunnel.online).toBe(true);
+    await expect.poll(() => fleet.status.allOnline).toBe(true);
+    await expect.poll(() => fleet.screenUdpTunnel("alternate")?.screenUdpEndpoint).toBeDefined();
     expect((await get(relay.status.publicPort, "/health", "hub.test")).status).toBe(200);
-    expect(tunnel.online).toBe(true);
-    expect(tunnel.screenUdpEndpoint).toBeUndefined();
-    expect(await tunnel.screenUdpLease()).toBeUndefined();
+    expect(mapped.screenUdpEndpoint).toBeUndefined();
+    const lease = await fleet.screenUdpLease("mapped");
+    expect(lease?.selection).toEqual({ mode, relayId: "alternate" });
+    expect(lease?.port).toBe(alternate.status.tunnelPort);
+    expect(relay.status.screenUdp?.hosts[0]?.pairs).toBe(0);
+    expect(alternate.status.screenUdp?.hosts[0]?.pairs).toBe(1);
+    lease?.close();
   } finally {
-    tunnel.stop();
+    fleet.stop();
     for (const socket of connections) socket.destroy();
     await new Promise<void>(resolve => mapping.close(() => resolve()));
     await relay.close();
+    await alternate.close();
     await hub.close();
   }
 });
@@ -458,6 +471,22 @@ test("automatic screen fallback stays unambiguous, pinned, and bound to the onli
         expect(await fleet.screenUdpLease("one")).toBeUndefined();
         expect(second.status.screenUdp?.hosts[0]?.pairs).toBe(0);
       } finally { leases.forEach(lease => lease?.close()); }
+
+      const { publicPort, tunnelPort } = first.status;
+      await first.close();
+      const firstTunnel = fleet.entries.find(entry => entry.id === "one")!.tunnel;
+      await expect.poll(() => firstTunnel.online).toBe(false);
+      expect(await fleet.screenUdpLease("one")).toBeUndefined();
+      const restarted = await RelayServer.start({ ...base, publicPort, tunnelPort });
+      try {
+        await expect.poll(() => firstTunnel.online, { timeout: 5000 }).toBe(true);
+        expect((await get(publicPort, "/health")).status).toBe(200);
+        expect(firstTunnel.screenUdpEndpoint).toBeUndefined();
+        expect(fleet.screenUdpTunnel("two")?.screenUdpEndpoint).toBeDefined();
+        expect(fleet.screenUdpFailure("one")).toBe("unavailable");
+        expect(await fleet.screenUdpLease("one")).toBeUndefined();
+        expect(second.status.screenUdp?.hosts[0]?.pairs).toBe(0);
+      } finally { await restarted.close(); }
     });
   } finally {
     await Promise.all([legacy.close(), first.close(), second.close(), blocked.close(), hub.close()]);
