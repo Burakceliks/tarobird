@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
 
 <p align="center"><sub>57-second product overview · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-en.gif">Animated overview</a></sub></p>
 
-TaroBird is an open-source, self-hosted ADE (agentic development environment) that works like a chat app (IM), built for developers and everyday people alike: if you can send a message, you can use it. It brings command-line agents such as Codex and Claude Code, running on your computers or servers, into a single conversation interface: assign tasks, answer questions, follow each run and receive deliverables from desktop or phone. Bots, conversations and files stay on your own hosts.
+TaroBird is an open-source, self-hosted ADE (agentic development environment) that works like a chat app (IM). It supports Codex, Claude Code, DeepSeek and other terminal agents, with no learning curve. Your phone can pick up any task from your computer at any time: away from your desk, you can still send tasks, follow progress and get results. Bots, conversations and files stay on your own hosts.
 
 <table>
   <tr>
