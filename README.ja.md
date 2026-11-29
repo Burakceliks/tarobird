@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
 
 <p align="center"><sub>57 秒の製品紹介 · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-ja.gif">アニメーション版</a></sub></p>
 
-TaroBird は、チャットアプリ（IM）のようなオープンソース・セルフホスト型の ADE（agentic development environment、エージェント開発環境）です。むずかしいことはなく誰でも使えるよう、開発者にも一般のユーザーにも向けて作られています。お使いのコンピュータやサーバーで動く Codex や Claude Code などのコマンドラインエージェントを、ひとつの会話インターフェースにまとめます。デスクトップやスマートフォンから、タスクを依頼し、質問に答え、各実行の様子を追い、成果物を受け取れます。Bot、会話、ファイルはすべて自分のホストに保存されます。
+TaroBird は、チャットアプリ（IM）のようなオープンソース・セルフホスト型の ADE（agentic development environment、エージェント開発環境）です。開発者にも一般のユーザーにも向けて作られており、メッセージが送れればすぐに使えます。お使いのコンピュータやサーバーで動く Codex や Claude Code などのコマンドラインエージェントを、ひとつの会話インターフェースにまとめます。デスクトップやスマートフォンから、タスクを依頼し、質問に答え、各実行の様子を追い、成果物を受け取れます。Bot、会話、ファイルはすべて自分のホストに保存されます。
 
 <table>
   <tr>

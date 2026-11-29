@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
 
 <p align="center"><sub>57 秒产品演示 · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-zh.gif">原版动图</a></sub></p>
 
-TaroBird 是一款像聊天软件（IM）一样的开源、自托管 ADE（Agentic Development Environment，智能体开发环境）：没有门槛，人人都能用，开发者顺手，普通人也会上手。它把电脑或服务器上的 Codex、Claude Code 等命令行智能体，接入一个统一的对话界面：在桌面或手机上下达任务、回答提问、跟进执行过程、接收交付文件。Bot、对话与文件始终保存在你自己的主机上。
+TaroBird 是一款像聊天软件（IM）一样的开源、自托管 ADE（Agentic Development Environment，智能体开发环境）：会发消息就会用，开发者顺手，普通人也会用。它把电脑或服务器上的 Codex、Claude Code 等命令行智能体，接入一个统一的对话界面：在桌面或手机上下达任务、回答提问、跟进执行过程、接收交付文件。Bot、对话与文件始终保存在你自己的主机上。
 
 <table>
   <tr>
