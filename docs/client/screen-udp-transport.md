@@ -40,6 +40,22 @@ Configure one pilot Host with the relay's fingerprint allowlist.
 When the external TCP port is mapped to a different relay port, TCP forwarding
 continues and the mismatched UDP endpoint is ignored.
 
+If two named Host `relays` reach the same VPS destination and the same local
+Hub TLS listener, the TCP-only entry can explicitly name the UDP-enabled entry
+with `screenUdpFallbackRelayId`. For example, set this field to
+`"udp-relay"` on the TCP-only entry when the existing UDP-enabled entry has
+`"id": "udp-relay"`. Use the field only after updating the Host to a version
+that supports it. No viewer route or access grant needs to change.
+
+The Host accepts the mapping only when the entries use the same configured
+destination address, local listener, relay CA and Host client certificate.
+Each tunnel still verifies its own server name. The alternate must already be
+online and advertise an eligible UDP endpoint. It supplies its own short-lived
+media lease, while the existing TCP connection and signaling keep using the
+entry the viewer chose. The original route takes precedence when it advertises
+UDP. A mismatched mapping logs `screen_udp_fallback_unverified` and leaves
+TCP available.
+
 [English deployment guide](vps-relay-manual.md#optional-udp-boost-for-remote-screens) ·
 [中文部署指南](vps-relay-manual.zh-CN.md#可选的远程屏幕-udp-加速)
 

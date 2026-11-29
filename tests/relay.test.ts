@@ -24,7 +24,7 @@ import { deployRelay, inspectRemoteRelay, prepareRelayDeployment, resolveRelayRu
 import { relayHosts, relayServerSchema } from "../src/relay/config.js";
 import { ScreenUdpRelay } from "../src/relay/screen-udp.js";
 
-let root: string; let ca: Buffer; let hubPair: { cert: Buffer; key: Buffer }; let relayPair: typeof hubPair; let clientPair: typeof hubPair; let otherClientPair: typeof hubPair;
+let root: string; let ca: Buffer; let hubPair: { cert: Buffer; key: Buffer }; let relayPair: typeof hubPair; let alternateRelayPair: typeof hubPair; let clientPair: typeof hubPair; let otherClientPair: typeof hubPair;
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "relay-test-"));
   const openssl = (args: string[]) => execFileSync("openssl", args, { cwd: root, stdio: "ignore" });
@@ -35,7 +35,7 @@ beforeAll(async () => {
     openssl(["x509", "-req", "-in", `${name}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", `${name}.pem`, "-days", "1", "-extfile", `${name}.ext`]);
     return { cert: await readFile(path.join(root, `${name}.pem`)), key: await readFile(path.join(root, `${name}.key`)) };
   };
-  ca = await readFile(path.join(root, "ca.pem")); hubPair = await pair("hub", "hub.test", "serverAuth"); relayPair = await pair("relay", "relay.test", "serverAuth"); clientPair = await pair("client", "mac.test", "clientAuth"); otherClientPair = await pair("other-client", "other-mac.test", "clientAuth");
+  ca = await readFile(path.join(root, "ca.pem")); hubPair = await pair("hub", "hub.test", "serverAuth"); relayPair = await pair("relay", "relay.test", "serverAuth"); alternateRelayPair = await pair("alternate-relay", "alternate.test", "serverAuth"); clientPair = await pair("client", "mac.test", "clientAuth"); otherClientPair = await pair("other-client", "other-mac.test", "clientAuth");
 }, 20_000);
 afterAll(async () => { await rm(root, { recursive: true, force: true }); });
 function get(port: number, route: string, servername = "hub.test", origin?: string): Promise<{ status: number; body: string }> {
@@ -321,6 +321,63 @@ test("two warm TLS tunnels share one Hub and a failed primary cannot close the b
     fleet.stop(); expect(fleet.status.online).toBe(false);
   } finally { fleet.stop(); await primary.close(); await backup.close(); await hub.close(); }
 }, 15_000);
+
+test("a TCP-only screen route can use an explicitly configured UDP tunnel for the same Host", async () => {
+  const hub = await HubServer.start({ stateDir: path.join(root, "media-fallback"), tls: hubPair });
+  const fingerprint = new X509Certificate(clientPair.cert).fingerprint256;
+  const options = { publicHost: "127.0.0.1", publicPort: 0, tunnelHost: "127.0.0.1", tunnelPort: 0, serverName: "hub.test", clientFingerprint256: fingerprint };
+  const old = await RelayServer.start({ ...options, tls: { ...relayPair, ca } });
+  const shared = await RelayServer.start({ ...options, tls: { ...alternateRelayPair, ca }, screenUdp: { address: "127.0.0.1", hosts: [fingerprint] } });
+  const tls = { ca: path.join(root, "ca.pem"), cert: path.join(root, "client.pem"), key: path.join(root, "client.key") };
+  const first = { id: "legacy", host: "127.0.0.1", port: old.status.tunnelPort, servername: "relay.test", targetHost: "127.0.0.1", targetPort: port(hub.url), tls };
+  const next = { ...first, id: "shared", port: shared.status.tunnelPort, servername: "alternate.test" };
+  const config = { host: "127.0.0.1", port: port(hub.url), tls: { cert: "fixture.pem", key: "fixture.key" },
+    tlsListeners: [], relays: [{ ...first, screenUdpFallbackRelayId: "shared" }, next] };
+  const fleet = await RelayTunnels.load(config);
+  fleet.start();
+  try {
+    await expect.poll(() => fleet.status.allOnline).toBe(true);
+    await expect.poll(() => fleet.screenUdpTunnel("shared")?.screenUdpEndpoint).toBeDefined();
+    for (const relay of [old, shared]) expect(JSON.parse((await get(relay.status.publicPort, "/health")).body).publicKey).toBe(hub.auth.publicKey);
+    expect(fleet.screenUdpTunnel("legacy")?.screenUdpEndpoint?.port).toBe(shared.status.tunnelPort);
+    expect(fleet.screenUdpTunnel("unknown")).toBeUndefined();
+    const lease = await fleet.screenUdpTunnel("legacy")?.screenUdpLease();
+    expect(lease?.port).toBe(shared.status.tunnelPort);
+    expect(shared.status.screenUdp?.hosts[0]?.pairs).toBe(1);
+    lease?.close();
+    await expect.poll(() => shared.status.screenUdp?.hosts[0]?.pairs).toBe(0);
+    await shared.close();
+    await expect.poll(() => fleet.screenUdpTunnel("legacy")?.screenUdpEndpoint).toBeUndefined();
+    expect((await get(old.status.publicPort, "/health")).status).toBe(200);
+  } finally { fleet.stop(); await old.close(); await shared.close(); await hub.close(); }
+});
+
+test("an explicit UDP alternate with a different Host credential is ignored", async () => {
+  const hub = await HubServer.start({ stateDir: path.join(root, "media-fallback-isolation"), tls: hubPair });
+  const options = { publicHost: "127.0.0.1", publicPort: 0, tunnelHost: "127.0.0.1", tunnelPort: 0, serverName: "hub.test", tls: { ...relayPair, ca } };
+  const old = await RelayServer.start({ ...options, clientFingerprint256: new X509Certificate(clientPair.cert).fingerprint256 });
+  const fingerprint = new X509Certificate(otherClientPair.cert).fingerprint256;
+  const other = await RelayServer.start({ ...options, clientFingerprint256: fingerprint, screenUdp: { address: "127.0.0.1", hosts: [fingerprint] } });
+  const route = (id: string, tunnelPort: number, cert: string) => ({ id, host: "127.0.0.1", port: tunnelPort, servername: "relay.test",
+    targetHost: "127.0.0.1", targetPort: port(hub.url),
+    tls: { ca: path.join(root, "ca.pem"), cert: path.join(root, cert + ".pem"), key: path.join(root, cert + ".key") } });
+  const config = hubConfigSchema.parse({
+    host: "127.0.0.1", port: port(hub.url), tls: { cert: "fixture.pem", key: "fixture.key" },
+    relays: [{ ...route("legacy", old.status.tunnelPort, "client"), screenUdpFallbackRelayId: "other" },
+      route("other", other.status.tunnelPort, "other-client")],
+  });
+  const warnings: string[] = [];
+  const fleet = await RelayTunnels.load(config, code => warnings.push(code));
+  fleet.start();
+  try {
+    await expect.poll(() => fleet.status.allOnline).toBe(true);
+    await expect.poll(() => fleet.screenUdpTunnel("other")?.screenUdpEndpoint).toBeDefined();
+    expect(warnings).toContain("legacy: screen_udp_fallback_unverified");
+    expect(await fleet.screenUdpTunnel("legacy")?.screenUdpLease()).toBeUndefined();
+    expect(other.status.screenUdp?.hosts[0]?.pairs).toBe(0);
+    expect((await get(old.status.publicPort, "/health")).status).toBe(200);
+  } finally { fleet.stop(); await old.close(); await other.close(); await hub.close(); }
+});
 
 test("one relay serves two computers on one tunnel port, each through its own public port", async () => {
   const computer = async (name: string) => { const server = createHttpsServer(hubPair, (_req, res) => res.end(name)); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); return server; };
