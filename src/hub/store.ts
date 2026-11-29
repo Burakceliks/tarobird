@@ -27,7 +27,7 @@ import { MAX_FRAME_BYTES, idSchema, blocksText, conversationSchema, eventSchema,
 import type { SnapshotFrame } from "../client-protocol/snapshot.js";
 import { enqueueEventPush } from "./push/model.js";
 import { HubDatabase, type SqlValue } from "./database.js";
-import { replayHeadSql } from "./event-history-sql.js";
+import { clientReplayHeadSql, replayHeadSql } from "./event-history-sql.js";
 import { MessageActivityIndex, readConversationActivity, type MessageActivity } from "./message-activity.js";
 import { HubAudit } from "./audit.js";
 import { localDesktopControllersInTransaction } from "./local-controller.js";
@@ -129,24 +129,29 @@ export class HubStore {
           JOIN messages source ON source.id=m.reply_to AND source.conversation_id=m.conversation_id
           WHERE m.author_type='bot' AND m.status='complete' AND source.author_type='user'
             AND source.forwarded_json IS NULL AND source.bot_source_json IS NULL
-            AND instr(m.blocks_json,'GOAL_CANCELLED')>0`);
+            AND instr(m.blocks_json,'GOAL_CANCELLED')>0
+          ORDER BY m.conversation_id`);
+        let activityConversation: string | undefined;
+        let activity: Map<string, MessageActivity> | undefined;
         for (const row of candidates) {
           if (!this.isAntigravityGoalSource(row.source_blocks)) continue;
           let prior: Message;
           try { prior = this.decodeMessage(row); } catch { continue; }
           const blocks = cleanAntigravityGoalResult(prior.blocks);
           if (blocks === prior.blocks) continue;
+          if (prior.conversationId !== activityConversation) {
+            activityConversation = prior.conversationId;
+            const { seq } = (await this.db.get<{ seq: number }>(replayHeadSql, [activityConversation]))!;
+            activity = (await readConversationActivity(this.db, activityConversation, seq)).activity;
+          }
+          const original = activity?.get(prior.id);
           const message = { ...prior, blocks, version: prior.version + 1 };
           await this.saveMessage(message);
-          const clock = await this.db.get<{ at: number }>(`
-            SELECT COALESCE(
-              (SELECT at FROM event_history WHERE conversation_id=?1 AND message_id=?2 ORDER BY seq DESC LIMIT 1),
-              (SELECT last_at FROM message_activity WHERE conversation_id=?1 AND message_id=?2),
-              ?3
-            ) AS at`, [message.conversationId, message.id, message.createdAt]);
-          // Refresh old clients without a push or advancing the conversation's
-          // original activity time. Keep existing replay events append-only.
-          await this.append(message.conversationId, "message.updated", message, false, clock?.at);
+          const contentAt = original?.contentAt ?? prior.createdAt;
+          const refresh = await this.append(message.conversationId, "message.updated", message, false, contentAt);
+          await this.db.run("INSERT INTO agy_goal_card_repairs VALUES(?,?,?,?,?,?)", [
+            message.conversationId, message.id, refresh.seq, original?.contentSeq ?? 0, contentAt, original?.unreadSeq ?? 0,
+          ]);
         }
       }
       await this.db.run("INSERT INTO meta VALUES('agy_goal_cancellation_repaired','1')");
@@ -1600,7 +1605,7 @@ export class HubStore {
   sync(userId: string, conversationId: string, after: number, limit = 1000): Promise<{ events: HubEvent[]; more: boolean }> {
     return this.db.serial(async () => {
       await this.requireMember(userId, conversationId);
-      const boundary = (await this.db.get<{ firstSeq: number }>(replayHeadSql, [conversationId]))!;
+      const boundary = (await this.db.get<{ firstSeq: number }>(clientReplayHeadSql, [conversationId]))!;
       if (after + 1 < boundary.firstSeq) throw new HubError("sync_snapshot_required", 409);
       const count = Math.max(1, Math.min(1000, Math.floor(limit)));
       const rows = await this.db.all<{ seq: number }>("SELECT seq FROM events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?", [conversationId, after, count + 1]);
@@ -1616,14 +1621,7 @@ export class HubStore {
           checked.add(messageId);
           if (await this.db.get("SELECT 1 FROM message_deletions WHERE user_id=? AND message_id=?", [userId, messageId])) hidden.add(messageId);
         }
-        let event = personalMessageEvent(original, userId, hidden);
-        if ((event.kind === "message.created" || event.kind === "message.updated") && r.payload_json.includes("GOAL_CANCELLED")) {
-          const message = messageSchema.parse(event.payload);
-          if (message.authorType === "bot") {
-            const blocks = await this.antigravityGoalBlocks(message.authorId, conversationId, message.replyTo, message.blocks);
-            if (blocks !== message.blocks) event = eventSchema.parse({ ...event, payload: { ...message, blocks } });
-          }
-        }
+        const event = personalMessageEvent(original, userId, hidden);
         const size = Buffer.byteLength(JSON.stringify(event)) + 1;
         if (events.length && bytes + size > 4 * 1024 * 1024) break;
         events.push(event); bytes += size;
@@ -1644,7 +1642,7 @@ export class HubStore {
   syncHead(userId: string, conversationId: string): Promise<{ seq: number; firstSeq: number }> {
     return this.db.serial(async () => {
       await this.requireMember(userId, conversationId);
-      return (await this.db.get<{ seq: number; firstSeq: number }>(replayHeadSql, [conversationId]))!;
+      return (await this.db.get<{ seq: number; firstSeq: number }>(clientReplayHeadSql, [conversationId]))!;
     });
   }
   private messageActivity?: MessageActivityIndex;
@@ -1704,6 +1702,16 @@ export class HubStore {
         if (rowids.length === change.changed!.size) activity = change.activity; else merge = false;
       }
       activity ??= this.activityIndex.observe(await readConversationActivity(db, conversationId, seq)).activity;
+      // Keep lastSeq for selecting changed messages. Only the historical
+      // refresh has its prior preview and unread activity restored.
+      const repairs = await db.all<{ message_id: string; refresh_seq: number; content_seq: number; content_at: number; unread_seq: number }>(
+        "SELECT * FROM agy_goal_card_repairs WHERE conversation_id=?", [conversationId]);
+      for (const repair of repairs) {
+        const meta = activity.get(repair.message_id);
+        if (meta?.lastSeq === repair.refresh_seq) {
+          activity.set(repair.message_id, { ...meta, contentSeq: repair.content_seq, contentAt: repair.content_at, unreadSeq: repair.unread_seq });
+        }
+      }
       yield { v: 1, type: "snapshot.begin", id, conversation, seq, after, readSeq, ...(merge ? { mode: "merge" as const } : {}) };
       let count = 0;
       const frame = (row: MessageHeader, message: Message): SnapshotFrame => {

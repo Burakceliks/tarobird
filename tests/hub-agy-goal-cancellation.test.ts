@@ -63,34 +63,54 @@ it("repairs historical cards, search and replay and preserves other old content"
   await store.db.run("DELETE FROM meta WHERE key='agy_goal_cancellation_repaired'");
   await store.db.run("INSERT INTO devices(id,user_id,name,platform,public_key,created_at,last_seen,push_json) VALUES('test','owner','Fixture','ios','fixture',0,0,'{}')");
   const head = (await store.syncHead("owner", scope.conversationId)).seq;
-  const activity = () => store.db.get("SELECT last_at,unread_seq FROM message_activity WHERE conversation_id=? AND message_id=?", [scope.conversationId, old.id]);
-  const originalActivity = await activity();
+  const frames = async (after: number, incremental = false) => Array.fromAsync(store.snapshotFrames("owner", scope.conversationId, after, { incremental }));
+  const originalFrames = await frames(0);
+  const originalGoal = originalFrames.find(frame => frame.type === "snapshot.message" && frame.message.id === old.id);
+  if (originalGoal?.type !== "snapshot.message") throw new Error("Missing original goal reply");
+  const originalJournal = await store.db.all("SELECT * FROM events WHERE conversation_id=? ORDER BY seq", [scope.conversationId]);
   await store.db.close();
   store = await HubStore.open(root);
 
   const repaired = await store.messageForUser("owner", old.id);
   expect(repaired.version).toBeGreaterThan(old.version);
-  expect(await activity()).toEqual(originalActivity);
   expect(await store.db.get("SELECT id FROM push_outbox WHERE conversation_id=? AND event_seq>?", [scope.conversationId, head])).toBeUndefined();
   expect(blocksText(repaired.blocks)).toContain(clear);
   expect(JSON.stringify(repaired.blocks)).not.toContain(marker);
-  const oldReplay = await store.sync("owner", scope.conversationId, 0);
-  const goalVersions = oldReplay.events.filter(event => (event.payload as { id?: string }).id === old.id);
-  expect(goalVersions).toHaveLength(3);
-  expect(JSON.stringify(goalVersions)).not.toContain(marker);
-  const original = await store.db.get<{ payload_json: string }>("SELECT payload_json FROM events WHERE conversation_id=? AND seq=?", [scope.conversationId, goalVersions[0]!.seq]);
-  expect(original?.payload_json).toContain(marker);
-  expect(oldReplay.events).toContainEqual(expect.objectContaining({ payload: ordinaryReply }));
-  const newReplay = await store.sync("owner", scope.conversationId, head);
-  expect(newReplay.events).toEqual([expect.objectContaining({ kind: "message.updated", payload: repaired })]);
+  expect(await store.db.all("SELECT * FROM events WHERE conversation_id=? AND seq<=? ORDER BY seq", [scope.conversationId, head])).toEqual(originalJournal);
+  const refresh = await store.db.get<{ kind: string; payload_json: string }>("SELECT kind,payload_json FROM events WHERE conversation_id=? AND seq=?", [scope.conversationId, head + 1]);
+  expect(refresh?.kind).toBe("message.updated");
+  expect(JSON.parse(refresh!.payload_json)).toEqual(repaired);
+  await expect(store.sync("owner", scope.conversationId, 0)).rejects.toMatchObject({ code: "sync_snapshot_required" });
+  await expect(store.sync("owner", scope.conversationId, head)).rejects.toMatchObject({ code: "sync_snapshot_required" });
+  const full = await frames(0);
+  const merge = await frames(head, true);
+  expect(full[0]).not.toHaveProperty("mode");
+  expect(merge[0]).toMatchObject({ mode: "merge" });
+  expect(merge).toHaveLength(3);
+  for (const snapshot of [full, merge]) {
+    expect(snapshot.find(frame => frame.type === "snapshot.message" && frame.message.id === old.id)).toMatchObject({
+      contentSeq: originalGoal.contentSeq, contentAt: originalGoal.contentAt, unreadSeq: originalGoal.unreadSeq,
+      message: repaired,
+    });
+  }
+  expect(full).toContainEqual(expect.objectContaining({ type: "snapshot.message", message: ordinaryReply }));
+  expect(full.filter(frame => frame.type === "snapshot.message" && frame.message.id !== old.id).map(({ id: _, ...frame }) => frame))
+    .toEqual(originalFrames.filter(frame => frame.type === "snapshot.message" && frame.message.id !== old.id).map(({ id: _, ...frame }) => frame));
   expect((await store.search("owner", "GOAL_CANCELLED")).map(message => message.id)).toEqual([ordinaryReply.id]);
-  const repairedHead = (await store.syncHead("owner", scope.conversationId)).seq;
+  const repairedHead = head + 1;
+  expect(await store.syncHead("owner", scope.conversationId)).toEqual({ seq: repairedHead, firstSeq: repairedHead + 1 });
+  const next = (await store.sendMessage("owner", {
+    conversationId: scope.conversationId, clientMsgId: "next-after-repair", text: "Normal next turn", attachments: [],
+  })).message;
+  expect((await store.sync("owner", scope.conversationId, repairedHead)).events)
+    .toEqual([expect.objectContaining({ kind: "message.created", payload: next })]);
   const retention = await new EventHistoryRetention(store).run(Date.now() + 10 * 86400_000, 1000);
   expect(retention.removed).toBeGreaterThan(0);
-  expect((await store.sync("owner", scope.conversationId, head)).events).toEqual(newReplay.events);
+  expect((await frames(head, true)).find(frame => frame.type === "snapshot.message" && frame.message.id === old.id))
+    .toMatchObject({ contentSeq: originalGoal.contentSeq, unreadSeq: originalGoal.unreadSeq, message: repaired });
   await store.db.close();
   store = await HubStore.open(root);
-  expect((await store.syncHead("owner", scope.conversationId)).seq).toBe(repairedHead);
+  expect((await store.syncHead("owner", scope.conversationId)).seq).toBe(repairedHead + 1);
 });
 
 it("opens the Hub when a historical event is unreadable", async () => {

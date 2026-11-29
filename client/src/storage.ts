@@ -1736,14 +1736,8 @@ export class ClientCache {
             if (questions.size || oldQuestions.has(message.id)) await this.pruneQuestionDrafts(tx, message.id, questions);
             oldQuestions.delete(message.id);
             if (message.status !== "deleted") {
-              const at = Math.max(contentAt ?? message.createdAt, message.createdAt);
-              // A Hub may refresh an old terminal card without advancing its
-              // activity time. Its newer revision must not become the preview.
-              if (at > activity.at || at === activity.at && contentSeq >= activity.lastContentSeq) {
-                Object.assign(activity, projectConversationPreview(message, contentSeq));
-                activity.lastContentSeq = contentSeq;
-              }
-              activity.at = Math.max(activity.at, at);
+              activity.at = Math.max(activity.at, contentAt ?? message.createdAt, message.createdAt);
+              if (contentSeq >= activity.lastContentSeq) { Object.assign(activity, projectConversationPreview(message, contentSeq)); activity.lastContentSeq = contentSeq; }
               if (unreadSeq > state.readSeq) activity.unread[message.id] = unreadSeq;
             }
             staged = await staged.continue();
@@ -1753,13 +1747,8 @@ export class ClientCache {
             for (let item = await tx.objectStore("messages").index("conversation").openCursor(conversationId); item; item = await item.continue()) {
               const message = item.value;
               if (message.status === "deleted") continue;
-              const at = Math.max(message.activityAt ?? message.createdAt, message.createdAt);
-              const seq = message.activitySeq ?? 0;
-              if (at > activity.at || at === activity.at && seq >= activity.lastContentSeq) {
-                Object.assign(activity, projectConversationPreview(message, seq));
-                activity.lastContentSeq = seq;
-              }
-              activity.at = Math.max(activity.at, at);
+              activity.at = Math.max(activity.at, message.activityAt ?? message.createdAt, message.createdAt);
+              if ((message.activitySeq ?? 0) >= activity.lastContentSeq) { Object.assign(activity, projectConversationPreview(message, message.activitySeq ?? 0)); activity.lastContentSeq = message.activitySeq ?? 0; }
             }
           }
           for (const id of oldQuestions) await this.pruneQuestionDrafts(tx, id);
@@ -1821,24 +1810,20 @@ export class ClientCache {
         if (message.conversationId !== event.conversationId) throw new Error("message_conversation_mismatch");
         const old = await tx.objectStore("messages").get(message.id);
         if (!old || message.version > old.version) {
-          const at = Math.max(event.at, message.createdAt);
-          const terminalRefresh = !!old && message.authorType === "bot" && message.status === "complete" && old.status === "complete" && old.activityAt === at;
-          const newActivity = !old || message.authorType !== "user" && !terminalRefresh;
-          await tx.objectStore("messages").put({ ...message, activitySeq: newActivity ? event.seq : old.activitySeq, activityAt: newActivity ? at : old.activityAt });
+          const contentChanged = !old || message.authorType !== "user";
+          await tx.objectStore("messages").put({ ...message, activitySeq: contentChanged ? event.seq : old.activitySeq, activityAt: contentChanged ? Math.max(event.at, message.createdAt) : old.activityAt });
           const questions = activeQuestionDrafts(message);
           if (questions.size || old && activeQuestionDrafts(old).size) await this.pruneQuestionDrafts(tx, message.id, questions);
           applied = message;
           const activity = await this.projectedActivity(tx, event.conversationId);
           this.projectAttention(activity, message);
-          projectReply(activity, message, at);
-          if (message.status !== "deleted") {
-            if (newActivity && at >= activity.at) {
-              Object.assign(activity, projectConversationPreview(message, event.seq));
-              activity.at = at;
-              activity.lastContentSeq = event.seq;
-            } else if (!newActivity && old?.activitySeq !== undefined && old.activitySeq === activity.lastContentSeq) {
-              Object.assign(activity, projectConversationPreview(message, activity.lastContentSeq));
-            }
+          projectReply(activity, message, Math.max(event.at, message.createdAt));
+          // Enriching immutable user messages must not replace a newer sidebar preview.
+          if (message.status !== "deleted" && (!old || message.authorType !== "user")) { Object.assign(activity, projectConversationPreview(message, event.seq)); activity.at = Math.max(activity.at, event.at, message.createdAt); activity.lastContentSeq = event.seq; }
+          // Queue edits change user text while retaining the original activity
+          // time. Refresh only the message currently represented by the preview.
+          if (message.status !== "deleted" && old && message.authorType === "user" && old.activitySeq !== undefined && old.activitySeq === activity.lastContentSeq) {
+            Object.assign(activity, projectConversationPreview(message, activity.lastContentSeq));
           }
           if (message.authorType === "bot" && ["complete", "error"].includes(message.status) && (!old || old.status === "streaming" || old.status === "pending")) activity.unread[message.id] = event.seq;
           if (message.status === "deleted" && old?.status !== "deleted") {
