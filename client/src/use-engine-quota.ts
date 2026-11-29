@@ -58,14 +58,6 @@ function propagateSharedSnapshot(sibling: QuotaScope, refreshed: QuotaScope): Qu
   };
 }
 
-export function shouldAutoRefreshScope(scope: QuotaScope, now: number): boolean {
-  if (scope.capability.mode !== "active") return false;
-  if (scope.state === "offline" || scope.state === "unsupported" || scope.state === "login_required") return false;
-  if (scope.reason === "host_upgrade_required") return false;
-  if (scope.nextRefreshAt && Date.parse(scope.nextRefreshAt) > now) return false;
-  return !scope.observedAt || scope.state === "unknown" || scope.state === "stale" || quotaReadingExpired(scope, now);
-}
-
 /** Whether the page holds this card: its own list has it, or shows a newer answer from the Bot's worker over it
  * (a conversation reported another login before the list was read again). */
 function showsScope(connection: HubConnection, directory: QuotaDirectory | undefined, scope: QuotaScope): boolean {
@@ -123,17 +115,19 @@ export async function drainBoundedQueue<T>(
   await Promise.all(Array.from({ length: workers }, () => worker()));
 }
 
-/** One automatic read per card that lacks fresh data. A card is what the page shows: Bots confirmed to share an
- * account are one card, read once through the reading the card displays, exactly as its Refresh button does. */
-export function autoRefreshQueue(scopes: readonly QuotaScope[], now: number): { scope: QuotaScope; group: string[] }[] {
+/** 「刷新全部」: one read per readable card, fresh or not, still honouring each card's cooldown. */
+export function refreshAllQueue(scopes: readonly QuotaScope[], now: number): { scope: QuotaScope; group: string[] }[] {
   return groupQuotaScopesByAccount(scopes, { now })
-    .filter(card => shouldAutoRefreshScope(card.primary, now))
+    .filter(({ primary: scope }) => scope.capability.mode === "active"
+      && scope.state !== "offline" && scope.state !== "unsupported" && scope.state !== "login_required"
+      && scope.reason !== "host_upgrade_required"
+      && !(scope.nextRefreshAt && Date.parse(scope.nextRefreshAt) > now))
     .map(card => ({ scope: card.primary, group: card.scopes.map(item => item.id) }));
 }
 
-/** Quota values live only in the currently authorized settings view. Opening
- * the page shows saved readings immediately (marked old), reads live state and automatically starts one
- * read for each readable card that lacks fresh data (respecting cooldowns and never sending model turns).
+/** Quota values live only in the currently authorized settings view. Opening the page shows saved readings
+ * immediately with their age and lists the Host's live state; it reads no engine on its own (owner, 2026-11-29).
+ * 「刷新全部」 starts one read per readable card, two at a time, respecting cooldowns and never sending model turns.
  * Every reading the page receives goes into the shared store, so the in-conversation battery shows the same
  * one; what the page shows is a pure projection of that store onto the Host's list. */
 export function useEngineQuota(connection: HubConnection, options: {
@@ -252,7 +246,7 @@ export function useEngineQuota(connection: HubConnection, options: {
 
   const refreshRef = useRef<(scope: QuotaScope, groupScopeIds?: readonly string[]) => Promise<void>>(async () => undefined);
 
-  const readDirectory = useCallback(async (notice?: string) => {
+  const readDirectory = useCallback(async (notice?: string, refreshAll = false) => {
     if (!current.current.allowed) return;
     stop(); const generation = version.current, operation = request(); directoryRequest.current = operation;
     setView(previous => ({ connection, userId, directory: previous.connection === connection && previous.userId === userId ? previous.directory : undefined, loading: true, busy: [], waitingLate: [], errors: {}, notice }));
@@ -271,10 +265,10 @@ export function useEngineQuota(connection: HubConnection, options: {
       if (denied) clearStoredQuotaHost(connection);
       setView(previous => ({ ...previous, directory: denied ? undefined : previous.directory, loading: false, error: denied ? "permission" : error instanceof HubHttpError && error.status === 404 ? "upgrade" : "read" }));
     } finally { finish(operation); if (directoryRequest.current === operation) directoryRequest.current = undefined; }
-    if (loaded && notice !== "changed" && generation === version.current && current.current.allowed) {
+    if (loaded && refreshAll && notice !== "changed" && generation === version.current && current.current.allowed) {
       const now = Date.now() + (connection.state.serverTimeOffset ?? 0);
       void drainBoundedQueue(
-        autoRefreshQueue(loaded.scopes, now),
+        refreshAllQueue(loaded.scopes, now),
         MAX_CONCURRENT_QUOTA_REFRESH,
         item => refreshRef.current(item.scope, item.group),
         () => generation === version.current && current.current.allowed,
