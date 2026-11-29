@@ -99,15 +99,6 @@ TaroBird 是一款开源、自托管的 ADE（Agentic Development Environment，
 
 Agent Bus 流程仍在同一台主机内运行；跨主机协作通过 Bot 直接互发消息、跨主机群组和幕僚长委派完成。[授权与恢复](docs/client/cross-host-message-permissions.md) · [组网设置](docs/details.zh-CN.md#私有网络) · [命令与投递规则](docs/details.zh-CN.md#bot-给-bot-派任务支持跨主机)
 
-<a id="overview"></a>
-<h3 align="center">全览 · 按主机和状态看全部对话</h3>
-<p align="center">把列表切到「全览」，每个对话都是一个头像，按主机分组，再分成工作中、已完成 · 未读和待机中。<br>Bot 开始或结束工作时，头像会换到对应的组。每组都能收起，也能把全览展开到主区。</p>
-
-<p align="center">
-  <a href="assets/product/overview-zh.png"><img src="assets/product/overview-demo-zh.gif" width="100%" alt="全览演示：两台主机的对话以头像排在工作中、已完成 · 未读和待机中；一个 Bot 开始工作，头像移到工作中，一条回复完成后移到已完成 · 未读，待机中收起，最后把全览展开到主区"></a>
-</p>
-<p align="center"><sub>桌面端 · 真实界面、演示数据 · 点头像即在对应主机上打开那段对话</sub></p>
-
 <a id="adhd-workspace"></a>
 <h3 align="center">ADHD · 多对话并行面板</h3>
 <p align="center">多条 Bot 对话同屏展开，各自独立推进。<br>在「按 Bot / 按对话」旁切换到 ADHD，勾选对话即可加入面板。</p>
@@ -120,6 +111,15 @@ Agent Bus 流程仍在同一台主机内运行；跨主机协作通过 Bot 直�
 - **并行推进。** 跨主机选取最多 12 个对话，每个面板独立保留消息、草稿与输入框；移除面板不会关闭对话，也不会中断正在执行的任务。
 - **灵活布局。** 支持自动排布或每行 2–6 列，可调整侧栏、重排面板或放大单个面板；ADHD 字号可在 11–16 px 间单独设置。
 - **操作就近。** 提问、回复与文件都在各自对话中处理，面板组合保存在当前设备。
+
+<a id="overview"></a>
+<h3 align="center">全览 · 按主机和状态看全部对话</h3>
+<p align="center">把列表切到「全览」，每个对话都是一个头像，按主机分组，再分成工作中、已完成 · 未读和待机中。<br>Bot 开始或结束工作时，头像会换到对应的组。每组都能收起，也能把全览展开到主区。</p>
+
+<p align="center">
+  <a href="assets/product/overview-zh.png"><img src="assets/product/overview-demo-zh.gif" width="100%" alt="全览演示：两台主机约四十个对话以头像排在工作中、已完成 · 未读和待机中；一个 Bot 开始工作，头像移到工作中，一条回复完成后移到已完成 · 未读，侧栏里收起待机中，再把全览展开到主区，所有分组一并显示"></a>
+</p>
+<p align="center"><sub>桌面端 · 真实界面、演示数据 · 点头像即在对应主机上打开那段对话</sub></p>
 
 <a id="agent-bus-workspace"></a>
 <h3 align="center">Agent Bus · 可视化多 Bot 协作</h3>

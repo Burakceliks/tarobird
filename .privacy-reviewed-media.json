@@ -3657,45 +3657,45 @@
     },
     {
       "path": "assets/product/overview-demo-en.gif",
-      "sha256": "55cb971cfbade2f9838c1ec8a0457aa8f468c6f55b736046af411687577a8904",
+      "sha256": "fb4806122e8245d90bdbc40c352cf4d54cc38c150e293043c8bdf51f44280c4c",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+      "note": "Reviewed synthetic product UI for the 1.7.0 README refresh (zh/en/ja): visual review, sampled animation frames, OCR and metadata. The Overview uses the owner's own conversation list with private project titles renamed, on disposable Hubs; no personal account, device, path, address or credential data."
     },
     {
       "path": "assets/product/overview-demo-ja.gif",
-      "sha256": "1e45f206c974792dba91cea0826b8c1da18c67285d6b141d8468d8da60a6799f",
+      "sha256": "5e3463cd7e468ba8b3d8ccc834270bdb68d680f461ce61729ce324c7328caa1b",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+      "note": "Reviewed synthetic product UI for the 1.7.0 README refresh (zh/en/ja): visual review, sampled animation frames, OCR and metadata. The Overview uses the owner's own conversation list with private project titles renamed, on disposable Hubs; no personal account, device, path, address or credential data."
     },
     {
       "path": "assets/product/overview-demo-zh.gif",
-      "sha256": "6321d99f2c3e2bb819ddb160e3d556f21adc17346da44e9cd5ad8f775c2bd9d2",
+      "sha256": "fa0fc348ec76fe79a8aa534cbd9100370487716c74cf87a5b3b2a2970b724692",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+      "note": "Reviewed synthetic product UI for the 1.7.0 README refresh (zh/en/ja): visual review, sampled animation frames, OCR and metadata. The Overview uses the owner's own conversation list with private project titles renamed, on disposable Hubs; no personal account, device, path, address or credential data."
     },
     {
       "path": "assets/product/overview-en.png",
-      "sha256": "8731fd51f88916793878af3f1a8f8db6a2bb836fbdaed6d46300e1a0ba240ea6",
+      "sha256": "22d399278db93dbd054dc165bedc665dce241f3c5137de73dddd93a4941ea80c",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+      "note": "Reviewed synthetic product UI for the 1.7.0 README refresh (zh/en/ja): visual review, sampled animation frames, OCR and metadata. The Overview uses the owner's own conversation list with private project titles renamed, on disposable Hubs; no personal account, device, path, address or credential data."
     },
     {
       "path": "assets/product/overview-ja.png",
-      "sha256": "b2728c045508df678ddf51d240b9eaaecb8d4a08a865fa76b9d69acb26d4cafe",
+      "sha256": "7075e21f8afff8abef687eb492588e2c125ffc9c8643747e2fa3ed14d82dbd60",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+      "note": "Reviewed synthetic product UI for the 1.7.0 README refresh (zh/en/ja): visual review, sampled animation frames, OCR and metadata. The Overview uses the owner's own conversation list with private project titles renamed, on disposable Hubs; no personal account, device, path, address or credential data."
     },
     {
       "path": "assets/product/overview-zh.png",
-      "sha256": "d06944f3f2f39f0d9dc486f6283016288327eb2e8255fae1415165f40330d6c8",
+      "sha256": "1f967ea61ccfa611b94f8840085fc5a4796711cbabf7f84ec0e63140a5b83bb9",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+      "note": "Reviewed synthetic product UI for the 1.7.0 README refresh (zh/en/ja): visual review, sampled animation frames, OCR and metadata. The Overview uses the owner's own conversation list with private project titles renamed, on disposable Hubs; no personal account, device, path, address or credential data."
     },
     {
       "path": "assets/product/phone-pair-ja.png",

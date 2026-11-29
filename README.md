@@ -99,15 +99,6 @@ TaroBird is an open-source, self-hosted ADE (agentic development environment) th
 
 Agent Bus workflows still run within one host; cross-host work uses direct Bot messages, cross-host groups and Superagent delegation. [Permissions and recovery](docs/client/cross-host-message-permissions.md) · [Network setup](docs/details.md#private-network) · [Commands and delivery guarantees](docs/details.md#bot-to-bot-tasks-across-hosts)
 
-<a id="overview"></a>
-<h3 align="center">Overview · Every conversation by host and state</h3>
-<p align="center">Switch the list to Overview to see every conversation as an avatar, grouped by host into Working, Done · unread and Idle.<br>Tiles change group as Bots start and finish. Fold any group, or expand the overview into the main area.</p>
-
-<p align="center">
-  <a href="assets/product/overview-en.png"><img src="assets/product/overview-demo-en.gif" width="100%" alt="Overview demo: conversations from two hosts as avatar tiles in Working, Done · unread and Idle; a Bot starts working and its tile moves to Working, a finished reply moves to Done · unread, the Idle group folds, and the overview expands into the main area"></a>
-</p>
-<p align="center"><sub>Desktop · Actual UI with demonstration data · Opening a tile opens that conversation on its host</sub></p>
-
 <a id="adhd-workspace"></a>
 <h3 align="center">ADHD · Parallel conversation workspace</h3>
 <p align="center">Keep several Bot conversations in view, each moving independently.<br>Switch to ADHD beside Bots / Chats, then select the chats for your board.</p>
@@ -120,6 +111,15 @@ Agent Bus workflows still run within one host; cross-host work uses direct Bot m
 - **Work in parallel.** Select up to 12 chats across hosts. Each pane keeps its own messages, draft and input; removing a pane neither closes the conversation nor stops its running task.
 - **Flexible layout.** Use automatic layout or 2–6 columns, resize the sidebar, reorder panes or expand one to focus. ADHD text size is adjustable from 11 to 16 px.
 - **Actions in place.** Questions, replies and files stay in their own conversations, and the board layout is saved on this device.
+
+<a id="overview"></a>
+<h3 align="center">Overview · Every conversation by host and state</h3>
+<p align="center">Switch the list to Overview to see every conversation as an avatar, grouped by host into Working, Done · unread and Idle.<br>Tiles change group as Bots start and finish. Fold any group, or expand the overview into the main area.</p>
+
+<p align="center">
+  <a href="assets/product/overview-en.png"><img src="assets/product/overview-demo-en.gif" width="100%" alt="Overview demo: about forty conversations from two hosts as avatar tiles in Working, Done · unread and Idle; a Bot starts working and its tile moves to Working, a finished reply moves to Done · unread, Idle folds in the sidebar, and the overview expands into the main area with every group shown"></a>
+</p>
+<p align="center"><sub>Desktop · Actual UI with demonstration data · Opening a tile opens that conversation on its host</sub></p>
 
 <a id="agent-bus-workspace"></a>
 <h3 align="center">Agent Bus · Visual multi-Bot collaboration</h3>
