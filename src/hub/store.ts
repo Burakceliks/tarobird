@@ -1,3 +1,4 @@
+import { cleanAntigravityGoalResult, isAntigravityGoalClear } from "./antigravity-goal-result.js";
 import { groupRecipientKeysSchema } from "../client-protocol/group-recipients.js";
 import { hostT } from "../locales/index.js";
 import { workbenchContextSchema, type WorkbenchContext } from "../client-protocol/workbench.js";
@@ -26,7 +27,7 @@ import { MAX_FRAME_BYTES, idSchema, blocksText, conversationSchema, eventSchema,
 import type { SnapshotFrame } from "../client-protocol/snapshot.js";
 import { enqueueEventPush } from "./push/model.js";
 import { HubDatabase, type SqlValue } from "./database.js";
-import { replayHeadSql } from "./event-history-sql.js";
+import { clientReplayHeadSql, replayHeadSql } from "./event-history-sql.js";
 import { MessageActivityIndex, readConversationActivity, type MessageActivity } from "./message-activity.js";
 import { HubAudit } from "./audit.js";
 import { localDesktopControllersInTransaction } from "./local-controller.js";
@@ -110,8 +111,67 @@ export class HubStore {
       await store.db.serial(async () => {
         await store.db.run("INSERT OR IGNORE INTO users VALUES ('owner', 'Owner', 'owner')");
       });
+      await store.repairAntigravityGoalResults().catch(() => {
+        // A repair is atomic. Leave its completion key unset so the next
+        // startup can retry without blocking users from opening the Hub.
+        process.stderr.write("Could not repair historical Antigravity goal replies. The Hub will retry at next startup.\n");
+      });
       return store;
     } catch (error) { await store.db.close().catch(() => undefined); throw error; }
+  }
+  private async repairAntigravityGoalResults(): Promise<void> {
+    await this.db.transaction(async () => {
+      if (await this.db.get("SELECT 1 FROM meta WHERE key='agy_goal_cancellation_repaired'")) return;
+      if (await this.db.get("SELECT 1 FROM bots WHERE engine='antigravity' LIMIT 1")) {
+        const candidates = await this.db.all<MessageRow & { source_blocks: string }>(`
+          SELECT m.*,source.blocks_json AS source_blocks FROM messages m
+          JOIN bots b ON b.id=m.author_id AND b.engine='antigravity'
+          JOIN messages source ON source.id=m.reply_to AND source.conversation_id=m.conversation_id
+          WHERE m.author_type='bot' AND m.status='complete' AND source.author_type='user'
+            AND source.forwarded_json IS NULL AND source.bot_source_json IS NULL
+            AND instr(m.blocks_json,'GOAL_CANCELLED')>0
+          ORDER BY m.conversation_id`);
+        let activityConversation: string | undefined;
+        let activity: Map<string, MessageActivity> | undefined;
+        for (const row of candidates) {
+          if (!this.isAntigravityGoalSource(row.source_blocks)) continue;
+          let prior: Message;
+          try { prior = this.decodeMessage(row); } catch { continue; }
+          const blocks = cleanAntigravityGoalResult(prior.blocks);
+          if (blocks === prior.blocks) continue;
+          if (prior.conversationId !== activityConversation) {
+            activityConversation = prior.conversationId;
+            const { seq } = (await this.db.get<{ seq: number }>(replayHeadSql, [activityConversation]))!;
+            activity = (await readConversationActivity(this.db, activityConversation, seq)).activity;
+          }
+          const original = activity?.get(prior.id);
+          const message = { ...prior, blocks, version: prior.version + 1 };
+          await this.saveMessage(message);
+          const contentAt = original?.contentAt ?? prior.createdAt;
+          const refresh = await this.append(message.conversationId, "message.updated", message, false, contentAt);
+          await this.db.run("INSERT INTO agy_goal_card_repairs VALUES(?,?,?,?,?,?)", [
+            message.conversationId, message.id, refresh.seq, original?.contentSeq ?? 0, contentAt, original?.unreadSeq ?? 0,
+          ]);
+        }
+      }
+      await this.db.run("INSERT INTO meta VALUES('agy_goal_cancellation_repaired','1')");
+    });
+  }
+  private isAntigravityGoalSource(json: string): boolean {
+    let blocks: unknown;
+    try { blocks = JSON.parse(json); } catch { return false; }
+    const source = Array.isArray(blocks) && blocks.length === 1 ? blocks[0] : undefined;
+    return source?.type === "text" && typeof source.text === "string" && isAntigravityGoalClear(source.text);
+  }
+  private async antigravityGoalBlocks(botId: string, conversationId: string, replyTo: string | undefined, blocks: Block[]): Promise<Block[]> {
+    if (!replyTo) return blocks;
+    const cleaned = cleanAntigravityGoalResult(blocks);
+    if (cleaned === blocks) return blocks;
+    const source = await this.db.get<{ blocks_json: string }>(`
+      SELECT m.blocks_json FROM messages m JOIN bots b ON b.id=? AND b.engine='antigravity'
+      WHERE m.id=? AND m.conversation_id=? AND m.author_type='user'
+        AND m.forwarded_json IS NULL AND m.bot_source_json IS NULL`, [botId, replyTo, conversationId]);
+    return source && this.isAntigravityGoalSource(source.blocks_json) ? cleaned : blocks;
   }
   subscribe(listener: (event: HubEvent) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private emit(event: HubEvent): void { for (const listener of this.listeners) { try { listener(event); } catch { /* A socket failure cannot roll back a committed event. */ } } }
@@ -520,9 +580,9 @@ export class HubStore {
     await this.db.run("INSERT INTO deliveries(message_id,bot_id,queue_position) SELECT ?,?,COALESCE(MAX(queue_position),0)+1 FROM deliveries WHERE bot_id=?", [message.id, input.botId, input.botId]);
     return { message, event: await this.append(input.conversationId, "message.created", message) };
   }
-  private async append(conversationId: string, kind: HubEvent["kind"], payload: unknown, notify = true): Promise<HubEvent> {
+  private async append(conversationId: string, kind: HubEvent["kind"], payload: unknown, notify = true, at = Date.now()): Promise<HubEvent> {
     const { seq } = (await this.db.get<{ seq: number }>("SELECT COALESCE(MAX(seq),0)+1 AS seq FROM events WHERE conversation_id=?", [conversationId]))!;
-    const event = eventSchema.parse({ v: 1, type: "event", conversationId, seq, kind, payload, at: Date.now() });
+    const event = eventSchema.parse({ v: 1, type: "event", conversationId, seq, kind, payload, at });
     if (!["message.created", "message.updated", "message.deleted"].includes(kind) && Buffer.byteLength(JSON.stringify(event)) > MAX_FRAME_BYTES) throw new HubError("event_frame_too_large", 413);
     await this.db.run("INSERT INTO events VALUES(?,?,?,?,?)", [conversationId, seq, kind, JSON.stringify(event.payload), event.at]);
     if (notify) await enqueueEventPush(this.db, event);
@@ -1217,7 +1277,7 @@ export class HubStore {
       if (old) return { message: old };
       throw new HubError("delivery_already_failed", 409);
     }
-    const message = messageSchema.parse({ id: input.id ?? newId("msg"), conversationId: input.conversationId, authorId: botId, authorType: "bot", blocks: input.status === "deleted" ? [] : input.blocks, status: input.status ?? "complete", version: input.version ?? ((old?.version ?? 0) + 1), ...(replyTo ? { replyTo } : {}), createdAt: old?.createdAt ?? Date.now() });
+    const message = messageSchema.parse({ id: input.id ?? newId("msg"), conversationId: input.conversationId, authorId: botId, authorType: "bot", blocks: input.status === "deleted" ? [] : await this.antigravityGoalBlocks(botId, input.conversationId, replyTo, input.blocks), status: input.status ?? "complete", version: input.version ?? ((old?.version ?? 0) + 1), ...(replyTo ? { replyTo } : {}), createdAt: old?.createdAt ?? Date.now() });
     validatePublication?.(message.blocks, old?.blocks ?? []);
     await this.saveMessage(message);
     return { message, event: await this.append(input.conversationId, old ? "message.updated" : "message.created", message) };
@@ -1545,7 +1605,7 @@ export class HubStore {
   sync(userId: string, conversationId: string, after: number, limit = 1000): Promise<{ events: HubEvent[]; more: boolean }> {
     return this.db.serial(async () => {
       await this.requireMember(userId, conversationId);
-      const boundary = (await this.db.get<{ firstSeq: number }>(replayHeadSql, [conversationId]))!;
+      const boundary = (await this.db.get<{ firstSeq: number }>(clientReplayHeadSql, [conversationId]))!;
       if (after + 1 < boundary.firstSeq) throw new HubError("sync_snapshot_required", 409);
       const count = Math.max(1, Math.min(1000, Math.floor(limit)));
       const rows = await this.db.all<{ seq: number }>("SELECT seq FROM events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?", [conversationId, after, count + 1]);
@@ -1582,7 +1642,7 @@ export class HubStore {
   syncHead(userId: string, conversationId: string): Promise<{ seq: number; firstSeq: number }> {
     return this.db.serial(async () => {
       await this.requireMember(userId, conversationId);
-      return (await this.db.get<{ seq: number; firstSeq: number }>(replayHeadSql, [conversationId]))!;
+      return (await this.db.get<{ seq: number; firstSeq: number }>(clientReplayHeadSql, [conversationId]))!;
     });
   }
   private messageActivity?: MessageActivityIndex;
@@ -1642,6 +1702,16 @@ export class HubStore {
         if (rowids.length === change.changed!.size) activity = change.activity; else merge = false;
       }
       activity ??= this.activityIndex.observe(await readConversationActivity(db, conversationId, seq)).activity;
+      // Keep lastSeq for selecting changed messages. Only the historical
+      // refresh has its prior preview and unread activity restored.
+      const repairs = await db.all<{ message_id: string; refresh_seq: number; content_seq: number; content_at: number; unread_seq: number }>(
+        "SELECT * FROM agy_goal_card_repairs WHERE conversation_id=?", [conversationId]);
+      for (const repair of repairs) {
+        const meta = activity.get(repair.message_id);
+        if (meta?.lastSeq === repair.refresh_seq) {
+          activity.set(repair.message_id, { ...meta, contentSeq: repair.content_seq, contentAt: repair.content_at, unreadSeq: repair.unread_seq });
+        }
+      }
       yield { v: 1, type: "snapshot.begin", id, conversation, seq, after, readSeq, ...(merge ? { mode: "merge" as const } : {}) };
       let count = 0;
       const frame = (row: MessageHeader, message: Message): SnapshotFrame => {
