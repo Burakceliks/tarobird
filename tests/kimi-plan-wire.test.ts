@@ -27,13 +27,13 @@ it("skips an oversized output record and resumes a partial UTF-8 record without 
     const output = line({ type: "context.append_loop_event", event: { type: "tool.result", output: "x".repeat(4 * 1024 * 1024 + 1) } });
     await writeFile(wire, Buffer.concat([Buffer.from(launch(1) + output), encoded.subarray(0, split)]));
     const reader = new KimiContinuationPlanReader("1");
-    expect(await reader.read([wire], "3", "sample-task", true)).toEqual([]);
+    expect(await reader.read([wire], "3", "sample-task", true)).toEqual({ state: "pending", snapshots: [] });
     await appendFile(wire, encoded.subarray(split));
-    expect(await reader.read([wire], "3", "sample-task", true)).toEqual(expected);
-    expect(await reader.read([wire], "3", "sample-task", false)).toEqual([]);
+    expect((await reader.read([wire], "3", "sample-task", true)).snapshots).toEqual(expected);
+    expect(await reader.read([wire], "3", "sample-task", false)).toEqual({ state: "pending", snapshots: [] });
     await appendFile(wire, ended);
-    expect(await reader.read([wire], "3", "sample-task", false)).toEqual(expected);
-    expect(await reader.read([wire], "3", "sample-task", false)).toEqual(expected);
+    expect(await reader.read([wire], "3", "sample-task", false)).toEqual({ state: "ended", snapshots: expected });
+    expect((await reader.read([wire], "3", "sample-task", false)).snapshots).toEqual(expected);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -47,14 +47,14 @@ it.each(["replace", "truncate"] as const)("revalidates ownership after a wire %s
     await mkdir(main);
     await writeFile(wire, launch(1) + plan + ended);
     const reader = new KimiContinuationPlanReader("1");
-    expect(await reader.read([wire], "3", "sample-task", false)).toEqual(expected);
+    expect((await reader.read([wire], "3", "sample-task", false)).snapshots).toEqual(expected);
     if (change === "replace") await rename(wire, path.join(main, "old-wire.jsonl"));
     else {
       await writeFile(wire, "");
-      expect(await reader.read([wire], "3", "sample-task", false)).toEqual([]);
+      expect((await reader.read([wire], "3", "sample-task", false)).snapshots).toEqual([]);
     }
     await writeFile(wire, launch(2) + plan + ended);
-    expect(await reader.read([wire], "3", "sample-task", false)).toEqual([]);
+    expect((await reader.read([wire], "3", "sample-task", false)).snapshots).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -68,9 +68,23 @@ it("does not return a cached open review when a new user turn has entered the wi
     await mkdir(main);
     await writeFile(wire, launch(1) + plan);
     const reader = new KimiContinuationPlanReader("1");
-    expect(await reader.read([wire], "3", "sample-task", true)).toEqual(expected);
+    expect((await reader.read([wire], "3", "sample-task", true)).snapshots).toEqual(expected);
     await appendFile(wire, line({ type: "turn.prompt", turnId: 4, origin: { kind: "user" } }));
-    expect(await reader.read([wire], "3", "sample-task", true)).toEqual([]);
+    expect(await reader.read([wire], "3", "sample-task", true)).toEqual({ state: "unowned", snapshots: [] });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("distinguishes an ended review with no store write from a pending write", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "kimi-plan-wire-"));
+  try {
+    const main = path.join(root, "main");
+    const wire = path.join(main, "wire.jsonl");
+    await mkdir(main);
+    await writeFile(wire, launch(1) + ended);
+    const reader = new KimiContinuationPlanReader("1");
+    expect(await reader.read([wire], "3", "sample-task", false)).toEqual({ state: "ended", snapshots: [] });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

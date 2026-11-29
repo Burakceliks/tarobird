@@ -167,7 +167,7 @@ import { isTaroCubCoreSlashCommand } from "./slash-command-registry.js";
 import { verifyCoreNumericIds } from "./id-map.js";
 import type { CoreActiveRun, CoreQueueCardRef, CoreServiceRuntime, PendingCoreBatch } from "./runtime.js";
 import { type LarkReactionSettings, withLarkMessageReactions } from "./reactions.js";
-import type { CoreBridgeLike, CoreChannelLike, CoreFetchedMessage, CoreSendOptions } from "./types.js";
+import type { CardUpdateOptions, CoreBridgeLike, CoreChannelLike, CoreFetchedMessage, CoreSendOptions } from "./types.js";
 import { isChineseLocale, type Locale } from "../runtime/locale.js";
 import { appendCoreTimelineEvent } from "./timeline.js";
 
@@ -3332,15 +3332,16 @@ export async function createCoreRunCardController(input: {
   let degraded = false;
   let consecutiveFullUpdateFailures = 0;
   const FULL_UPDATE_DEGRADE_THRESHOLD = 2;
-  const tryUpdate = async (card: Record<string, unknown>): Promise<boolean> => {
+  const tryUpdate = async (card: Record<string, unknown>, options?: CardUpdateOptions): Promise<boolean> => {
     if (handle) {
-      return await updateManagedCard(input.channel, handle, card);
+      return await updateManagedCard(input.channel, handle, card, options);
     }
     if (!input.channel.updateCard) {
       return false;
     }
     try {
-      await input.channel.updateCard(sent.messageId, card);
+      if (options) await input.channel.updateCard(sent.messageId, card, options);
+      else await input.channel.updateCard(sent.messageId, card);
       return true;
     } catch {
       return false;
@@ -3708,7 +3709,7 @@ export async function createCoreRunCardController(input: {
           // settles. Reuse its message and status without replaying delivery.
           recordRunEvent(state.nativeRun, event);
           state = applyCoreEngineEvent(state, event);
-          await tryUpdate(renderCoreRunCard(state, input.locale));
+          await tryUpdate(renderCoreRunCard(state, input.locale), state.status === "done" ? { runPlanRefresh: true } : undefined);
         });
         return;
       }

@@ -6,7 +6,8 @@ const CHUNK_BYTES = 64 * 1024;
 const MAX_RECORD_BYTES = 4 * 1024 * 1024;
 const CURSOR_CHECK_BYTES = 64;
 
-type Review = { turnId: string; taskId: string; ended: boolean; snapshots: RunPlanItem[][] };
+type Review = { turnId: string; taskId: string; ended: boolean; failed: boolean; snapshots: RunPlanItem[][] };
+type PlanRead = { state: "pending" | "ended" | "unowned"; snapshots: RunPlanItem[][] };
 
 type WireCursor = {
   dev: number;
@@ -17,6 +18,8 @@ type WireCursor = {
   recordParts: Buffer[];
   recordBytes: number;
   skipRecord: boolean;
+  latestTurnId?: string;
+  ownerReplaced?: boolean;
   activeReview?: Review;
   reviews: Map<string, Review>;
   ownedTurns: Set<string>;
@@ -62,18 +65,23 @@ export class KimiContinuationPlanReader {
 
   constructor(private readonly ownerTurnId: string) {}
 
-  read(wirePaths: readonly string[], reviewTurnId: string, taskId: string, allowOpenReview: boolean): Promise<RunPlanItem[][]> {
+  read(wirePaths: readonly string[], reviewTurnId: string, taskId: string, allowOpenReview: boolean): Promise<PlanRead> {
     // A periodic read may race the terminal read for the same review.
-    const read = this.tail.then(async () => {
+    const read = this.tail.then(async (): Promise<PlanRead> => {
+      let unowned = false;
       for (const wirePath of wirePaths) {
         if (path.basename(path.dirname(wirePath)) !== "main") continue;
         const cursor = await this.readNewRecords(wirePath);
         const review = cursor?.reviews.get(reviewTurnId);
-        if (review?.taskId === taskId && (review.ended || allowOpenReview && cursor?.activeReview === review)) {
-          return review.snapshots.slice();
+        if (review?.taskId === taskId && !review.failed) {
+          if (review.ended) return { state: "ended", snapshots: review.snapshots.slice() };
+          if (cursor?.activeReview === review) {
+            return { state: "pending", snapshots: allowOpenReview ? review.snapshots.slice() : [] };
+          }
         }
+        unowned ||= !!(review || cursor?.ownerReplaced || cursor?.latestTurnId === reviewTurnId);
       }
-      return [];
+      return { state: unowned ? "unowned" : "pending", snapshots: [] };
     });
     this.tail = read.catch(() => undefined);
     return read;
@@ -165,16 +173,20 @@ export class KimiContinuationPlanReader {
         cursor.activeReview = undefined;
         const origin = record.origin as { kind?: unknown; taskId?: unknown } | undefined;
         const id = turnId(record.turnId);
+        cursor.latestTurnId = id;
         if (origin?.kind === "user") {
+          cursor.ownerReplaced ||= cursor.ownedTurns.has(this.ownerTurnId) && id !== this.ownerTurnId;
           // The native todo store is session-wide. No later review of an old
           // task can inherit its previous user's ownership across this cut.
           cursor.ownedTurns.clear();
           cursor.tasks.clear();
           cursor.toolTurns.clear();
-          if (id === this.ownerTurnId) cursor.ownedTurns.add(id);
+          if (!cursor.ownerReplaced && id === this.ownerTurnId) cursor.ownedTurns.add(id);
         } else if (id && origin?.kind === "task" && typeof origin.taskId === "string" && cursor.tasks.has(origin.taskId)) {
           cursor.ownedTurns.add(id);
-          cursor.activeReview = { turnId: id, taskId: origin.taskId, ended: false, snapshots: [] };
+          const review = { turnId: id, taskId: origin.taskId, ended: false, failed: false, snapshots: [] };
+          cursor.activeReview = review;
+          cursor.reviews.set(id, review);
         }
         break;
       }
@@ -182,6 +194,7 @@ export class KimiContinuationPlanReader {
         const review = cursor.activeReview;
         if (review && turnId(record.turnId) === review.turnId) {
           review.ended = true;
+          review.failed = typeof record.reason === "string" && record.reason !== "completed";
           cursor.activeReview = undefined;
         }
         break;
@@ -210,10 +223,7 @@ export class KimiContinuationPlanReader {
         const review = cursor.activeReview;
         if (!review || record.key !== "todo") break;
         const items = planSnapshot(record.value);
-        if (items) {
-          review.snapshots.push(items);
-          cursor.reviews.set(review.turnId, review);
-        }
+        if (items) review.snapshots.push(items);
         break;
       }
     }

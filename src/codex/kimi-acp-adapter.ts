@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { EngineTurnCancelledError } from "./adapter.js";
 import { KimiContinuationPlanReader, parseKimiWireRecord } from "./kimi-plan-wire.js";
 import { wholeFilePatch } from "../core/recorded-diff.js";
@@ -349,6 +350,8 @@ type KimiBackgroundContinuationWaiter = {
 type KimiPlanOwner = {
   reader: KimiContinuationPlanReader;
   onEngineEvent: NonNullable<PendingKimiTurn["onEngineEvent"]>;
+  abortSignal?: AbortSignal;
+  planRetries: Map<string, { taskId: string; controller: AbortController }>;
   publishedPlan?: { review: number; snapshots: number };
 };
 
@@ -432,6 +435,7 @@ const DEFAULT_BACKGROUND_TASK_MAX_AGE_MS = 6 * 60 * 60_000;
 const DEFAULT_BACKGROUND_TASK_TOMBSTONE_TTL_MS = 6 * 60 * 60_000;
 const MAX_BACKGROUND_TASK_OUTPUT_BYTES = 64 * 1024;
 const MAX_KIMI_WIRE_TAIL_BYTES = 256 * 1024;
+const KIMI_PLAN_RETRY_DELAYS_MS = [0, 50, 150, 300, 500, 1_000] as const;
 const DEFAULT_ACP_TERMINAL_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_ACP_TERMINAL_OUTPUT_BYTES = 64 * 1024 * 1024;
 const SUBAGENT_NOTIFICATION_GRACE_MS = 250;
@@ -4526,6 +4530,9 @@ export class KimiAcpAdapter implements CodexAdapter {
     worker: KimiWorker,
     stopped: { taskId: string; reason?: string },
   ): Promise<void> {
+    for (const retry of worker.foregroundPlanOwner?.planRetries.values() ?? []) {
+      if (retry.taskId === stopped.taskId) retry.controller.abort();
+    }
     const task = worker.backgroundTasks.get(stopped.taskId);
     const continuation = worker.backgroundContinuations.get(stopped.taskId);
     if (
@@ -4634,7 +4641,10 @@ export class KimiAcpAdapter implements CodexAdapter {
         pending.kimiTurnId = event.turnId;
         if (event.originKind === "user") {
           worker.foregroundPlanOwner = pending.onEngineEvent
-            ? { reader: new KimiContinuationPlanReader(event.turnId), onEngineEvent: pending.onEngineEvent }
+            ? {
+                reader: new KimiContinuationPlanReader(event.turnId), onEngineEvent: pending.onEngineEvent,
+                abortSignal: pending.abortSignal, planRetries: new Map(),
+              }
             : undefined;
         }
         pending.notifyKimiTurn?.();
@@ -5146,22 +5156,35 @@ export class KimiAcpAdapter implements CodexAdapter {
     const order = Number(reviewId);
     if (!owner || !sessionId || !reviewId || !Number.isSafeInteger(order) || order <= 0
       || (continuation.sessionId && continuation.sessionId !== sessionId)) return;
+    const retry = activeReview ? undefined : new AbortController();
+    if (retry && owner.planRetries.has(reviewId)) return;
     const stillOwned = () => !worker.removed && worker.currentSessionId === sessionId && worker.foregroundPlanOwner === owner
-      && order >= (owner.publishedPlan?.review ?? 0)
+      && !owner.abortSignal?.aborted && !retry?.signal.aborted && order >= (owner.publishedPlan?.review ?? 0)
       && (!activeReview || (worker.activeHookTurn?.turnId === reviewId && worker.activeHookTurn.continuationTaskId === continuation.taskId
         && !worker.activeHookTurn.terminalObserved && worker.backgroundContinuations.get(continuation.taskId) === continuation));
     if (!stillOwned()) return;
-    const wirePaths = await listKimiSessionWirePaths(this.engineHomePath, sessionId);
-    if (!stillOwned()) return;
-    const snapshots = await owner.reader.read(wirePaths, reviewId, continuation.taskId, activeReview);
-    for (const [index, todos] of snapshots.entries()) {
-      if (!stillOwned()) return;
-      const published = owner.publishedPlan;
-      if (published?.review === order && index < published.snapshots) continue;
-      // The periodic read and terminal read can overlap. Claim each committed
-      // snapshot before giving up the event loop, preserving its wire order.
-      owner.publishedPlan = { review: order, snapshots: index + 1 };
-      await this.emitEngineEvent(owner.onEngineEvent, { type: "plan_update", continuation: true, todos, sessionId });
+    if (retry) owner.planRetries.set(reviewId, { taskId: continuation.taskId, controller: retry });
+    try {
+      for (const ms of activeReview ? [0] : KIMI_PLAN_RETRY_DELAYS_MS) {
+        if (!stillOwned()) return;
+        if (ms) await delay(ms, undefined, { ref: false, signal: retry?.signal });
+        if (!stillOwned()) return;
+        const wirePaths = await listKimiSessionWirePaths(this.engineHomePath, sessionId);
+        if (!stillOwned()) return;
+        const observed = await owner.reader.read(wirePaths, reviewId, continuation.taskId, activeReview);
+        for (const [index, todos] of observed.snapshots.entries()) {
+          if (!stillOwned()) return;
+          const published = owner.publishedPlan;
+          if (published?.review === order && index < published.snapshots) continue;
+          // The periodic read and terminal read can overlap. Claim each
+          // committed snapshot before awaiting delivery.
+          owner.publishedPlan = { review: order, snapshots: index + 1 };
+          await this.emitEngineEvent(owner.onEngineEvent, { type: "plan_update", continuation: true, todos, sessionId });
+        }
+        if (observed.state !== "pending") return;
+      }
+    } finally {
+      if (retry) owner.planRetries.delete(reviewId);
     }
   }
 
@@ -5227,6 +5250,11 @@ export class KimiAcpAdapter implements CodexAdapter {
       taskOriginReviewStarted: continuation.taskOriginReviewStarted === true,
       suppressUserDelivery,
     });
+    // Stop can arrive before the wire commits the final snapshot. Retry in
+    // the background; completing it must never hold report or file delivery.
+    if (terminal.status === "completed" && continuation.status !== "cancelled" && sourceTask?.status !== "cancelled") {
+      void this.publishKimiContinuationPlans(worker, continuation).catch(() => undefined);
+    }
     const recoveredAssistantText = continuation.taskOriginReviewStarted
       && deliverySessionId
       && continuation.reviewTurnId
@@ -5238,9 +5266,6 @@ export class KimiAcpAdapter implements CodexAdapter {
       ).catch(() => undefined)
       : undefined;
     const assistantText = recoveredAssistantText?.trim() || streamedAssistantText;
-    // Plan recovery is optional for report/file delivery. The owner callback
-    // and the native launch chain fence it independently of the report route.
-    const planPublication = this.publishKimiContinuationPlans(worker, continuation).catch(() => undefined);
     if (continuation.lateAfterFallback && !assistantText && !capturedText && !terminal.errorText?.trim() && !terminal.note) {
       return;
     }
@@ -5274,7 +5299,6 @@ export class KimiAcpAdapter implements CodexAdapter {
       ...(deliverySummary ? { summary: deliverySummary } : {}),
       ...(intermediate || suppressUserDelivery ? { suppressUserDelivery: true } : {}),
     });
-    await planPublication;
   }
 
   private async handleKimiHookEvent(event: KimiHookEvent): Promise<void> {
@@ -5324,6 +5348,11 @@ export class KimiAcpAdapter implements CodexAdapter {
       return;
     }
     if (event.hookEventName === "Interrupt") {
+      const retry = event.turnId && worker.foregroundPlanOwner?.planRetries.get(event.turnId);
+      if (retry) {
+        retry.controller.abort();
+        if (worker.activeHookTurn?.turnId !== event.turnId) return;
+      }
       await this.handleKimiHookTerminal(worker, {
         status: "failed",
         ...(event.reason ? { errorText: event.reason } : { note: "review_interrupted" as const }),

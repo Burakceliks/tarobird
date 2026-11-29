@@ -10,8 +10,9 @@ import { nativeInputProgressSchema } from "../client-protocol/native-input.js";
 import { steeringApplicationSchema } from "../client-protocol/steering-outcome.js";
 import { deletedMessage, deleteMessagesSchema, personalMessageEvent, messageEventId } from "../client-protocol/message-deletion.js";
 import { MAX_CLEAR_MESSAGES, MESSAGE_CLEAR_ACTIVE, clearMessagesInputSchema, hasPendingCardAction, type ClearMessagesInput, type ClearMessagesPlan, type ClearMessagesResult } from "../client-protocol/message-clear.js";
-import { isRunActive, anyRun, runSummarySchema } from "../client-protocol/run.js";
-import { runPlanPreview } from "../client-protocol/run-plan.js";
+import { isRunActive, anyRun, nativeRun, scopedJournal, runSummarySchema } from "../client-protocol/run.js";
+import { RUN_PLAN_ACTIVITY, runPlanActivity, runPlanPreview } from "../client-protocol/run-plan.js";
+import { runChangesSummarySchema } from "../client-protocol/run-changes.js";
 import { backgroundTaskGroup } from "../client-protocol/background-task-group.js";
 import { answerFollowup, activeAnswerFollowup } from "../client-protocol/answer-followup.js";
 import { queueNotice } from "../client-protocol/queue-notice.js";
@@ -76,7 +77,7 @@ export function compatGroupSettings(settings: GroupSettingsSnapshot, designatedC
   if (designatedCapable || settings.policy.mode !== "designated") return settings;
   return { ...settings, policy: { ...settings.policy, mode: "mentions" }, revision: groupSettingsCompatRevision(settings.revision) };
 }
-export type BotPublishInput = { id?: string; conversationId: string; blocks: Block[]; status?: Message["status"]; replyTo?: string; version?: number };
+export type BotPublishInput = { runPlanRefresh?: true; id?: string; conversationId: string; blocks: Block[]; status?: Message["status"]; replyTo?: string; version?: number };
 export function newId(prefix: string): string { return `${prefix}_${randomUUID().replaceAll("-", "")}`; }
 const historyCursorSchema = z.object({ v: z.literal(1), scope: z.string().regex(/^[a-f0-9]{64}$/), at: z.number().int().safe(), id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) }).strict();
 function historySearchWhere(userId: string, query: string, filters: SearchFilters, joined = false): { conditions: string[]; params: SqlValue[] } {
@@ -1272,15 +1273,62 @@ export class HubStore {
     if (row && (row.author_id !== botId || row.author_type !== "bot" || row.conversation_id !== input.conversationId)) throw new HubError("message_forbidden", 403);
     const old = row ? this.decodeMessage(row) : undefined;
     if (old && input.version !== undefined && input.version <= old.version) return { message: old };
+    if (input.runPlanRefresh) {
+      const before = old?.blocks.length === 1 ? old.blocks[0] : undefined;
+      const after = input.blocks.length === 1 ? input.blocks[0] : undefined;
+      const prior = before?.type === "card" ? nativeRun(before) : undefined;
+      const next = after?.type === "card" ? nativeRun(after) : undefined;
+      const previousActivity = old && runPlanActivity(old);
+      if (old?.status !== "complete" || input.status !== "complete" || before?.type !== "card" || after?.type !== "card"
+        || before.extra?.scopedRun !== undefined || after.extra?.scopedRun !== undefined
+        || prior?.phase !== "done" || next?.phase !== "done" || prior.id !== next.id
+        || prior.startedAt !== next.startedAt || prior.endedAt !== next.endedAt
+        || next.revision < prior.revision || (next.revision === prior.revision && !previousActivity)) {
+        throw new HubError("run_plan_refresh_conflict", 409);
+      }
+      const { contentSeq, contentAt } = previousActivity ?? await this.previousPlanCardActivity(old);
+      const changes = runChangesSummarySchema.safeParse(after.extra?.runChanges);
+      const extra = {
+        ...before.extra,
+        nativeRun: next,
+        nativeRunPlan: runPlanPreview(after, next),
+        scopedJournal: scopedJournal(after, next),
+        runChanges: changes.success && changes.data.runId === next.id && changes.data.revision === next.revision ? changes.data : undefined,
+        [RUN_PLAN_ACTIVITY]: { messageId: old.id, runId: next.id, revision: next.revision, contentSeq, contentAt },
+      };
+      const message = messageSchema.parse({
+        ...old, blocks: [{ ...before, extra: Object.fromEntries(Object.entries(extra).filter(([, value]) => value !== undefined)) }],
+        version: input.version ?? old.version + 1,
+      });
+      await this.saveMessage(message);
+      return { message, event: await this.append(input.conversationId, "message.updated", message, false) };
+    }
     const replyTo = input.replyTo ?? old?.replyTo;
     if (replyTo && await this.db.get("SELECT 1 FROM deliveries WHERE message_id=? AND bot_id=? AND status='failed'", [replyTo, botId])) {
       if (old) return { message: old };
       throw new HubError("delivery_already_failed", 409);
     }
-    const message = messageSchema.parse({ id: input.id ?? newId("msg"), conversationId: input.conversationId, authorId: botId, authorType: "bot", blocks: input.status === "deleted" ? [] : await this.antigravityGoalBlocks(botId, input.conversationId, replyTo, input.blocks), status: input.status ?? "complete", version: input.version ?? ((old?.version ?? 0) + 1), ...(replyTo ? { replyTo } : {}), createdAt: old?.createdAt ?? Date.now() });
+    const message = messageSchema.parse({ id: input.id ?? newId("msg"), conversationId: input.conversationId, authorId: botId, authorType: "bot", blocks: input.status === "deleted" ? [] : await this.antigravityGoalBlocks(botId, input.conversationId, replyTo, input.blocks.map(block => {
+      if (block.type !== "card" || block.extra?.[RUN_PLAN_ACTIVITY] === undefined) return block;
+      const extra = { ...block.extra };
+      delete extra[RUN_PLAN_ACTIVITY];
+      return { ...block, extra };
+    })), status: input.status ?? "complete", version: input.version ?? ((old?.version ?? 0) + 1), ...(replyTo ? { replyTo } : {}), createdAt: old?.createdAt ?? Date.now() });
     validatePublication?.(message.blocks, old?.blocks ?? []);
     await this.saveMessage(message);
     return { message, event: await this.append(input.conversationId, old ? "message.updated" : "message.created", message) };
+  }
+  private async previousPlanCardActivity(message: Message): Promise<{ contentSeq: number; contentAt: number }> {
+    const { seq } = (await this.db.get<{ seq: number }>(replayHeadSql, [message.conversationId]))!;
+    const indexed = await this.db.get<{ contentSeq: number; contentAt: number }>(
+      `SELECT m.last_seq AS contentSeq, m.last_at AS contentAt FROM message_activity m
+       JOIN conversation_activity a ON a.conversation_id=m.conversation_id
+       WHERE m.conversation_id=? AND m.message_id=? AND a.through_seq=?`,
+      [message.conversationId, message.id, seq],
+    );
+    if (indexed) return indexed;
+    const activity = (await readConversationActivity(this.db, message.conversationId, seq)).activity.get(message.id);
+    return activity ?? { contentSeq: 0, contentAt: message.createdAt };
   }
   /** Caller holds db.transaction and passes the returned event to emitCommitted after commit.
    * Writes a remote peer Bot's answer through saveMessage + append so FTS, push outbox, and WS broadcast stay in sync. */
@@ -1716,7 +1764,8 @@ export class HubStore {
       let count = 0;
       const frame = (row: MessageHeader, message: Message): SnapshotFrame => {
         const meta = activity!.get(row.id);
-        return { v: 1, type: "snapshot.message", id, index: count++, message, contentSeq: meta?.contentSeq ?? 0, contentAt: meta?.contentAt ?? row.created_at, unreadSeq: meta?.unreadSeq ?? 0 };
+        const planActivity = runPlanActivity(message);
+        return { v: 1, type: "snapshot.message", id, index: count++, message, contentSeq: planActivity?.contentSeq ?? meta?.contentSeq ?? 0, contentAt: planActivity?.contentAt ?? meta?.contentAt ?? row.created_at, unreadSeq: meta?.unreadSeq ?? 0 };
       };
       // A personal tombstone only needs metadata. Reading the full body before
       // hiding it makes reconnect cost grow with history the user has cleared.

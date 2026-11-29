@@ -3963,6 +3963,74 @@ describe("KimiAcpAdapter", () => {
       } finally { await adapter.destroy(); await rm(root, { recursive: true, force: true }); }
     });
 
+    it.each(["settled", "new user", "owner abort", "review interrupted", "cancelled wire"] as const)(
+      "handles a Stop hook that precedes the final checklist write (%s)", async scenario => {
+        const root = await mkdtemp(path.join(os.tmpdir(), "kimi-late-checklist-"));
+        const harness = createHarness(), original = nativeRunProbe(), newer = nativeRunProbe();
+        const abort = new AbortController();
+        const adapter = new KimiAcpAdapter("kimi", {
+          ...adapterOptions(harness), engineHomePath: root, hookRelayEnabled: true,
+          hookTerminalGraceMs: 0, backgroundContinuationGraceMs: 10_000,
+          readTaskReviewTextFn: async () => undefined,
+          readBackgroundTaskOutputFn: async () => "The sample report was delivered.",
+        });
+        try {
+          const input = "Run a sample checklist";
+          const turn = adapter.sendUserMessage("telegram-fixture-late-plan", { text: input, files: [], abortSignal: abort.signal, onEngineEvent: original.onEngineEvent });
+          await waitFor(() => harness.children[0]?.server.prompts.length === 1);
+          const server = harness.children[0].server;
+          const post = (body: Record<string, unknown>) => postKimiHook(harness, body);
+          const titles = ["One", "Two", "Three", "Four", "Five"];
+          await post({ hook_event_name: "TurnStarted", turn_id: "1", origin_kind: "user", prompt: promptText(server) });
+          server.sendUpdate({
+            sessionUpdate: "plan",
+            entries: titles.map((content, index) => ({ content, priority: "medium", status: index === 0 ? "completed" : "pending" })),
+          });
+          server.sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Initial sample response." } });
+          server.respondPrompt();
+          await turn;
+          const first = summarizeRun(original.record, "done");
+          const records = [
+            { type: "turn.prompt", turnId: 1, origin: { kind: "user" } },
+            { type: "context.append_loop_event", event: { type: "tool.call", toolCallId: "fixture-call", turnId: "1" } },
+            { type: "task.started", info: { taskId: "bash-fixture-job", parentToolCallId: "fixture-call", kind: "process", detached: true } },
+            { type: "turn.ended", turnId: 1, reason: "completed" },
+            { type: "turn.prompt", turnId: 2, origin: { kind: "task", taskId: "bash-fixture-job" } },
+          ];
+          await writeKimiWire(root, records.map(record => ({ agentId: "main", ...record })));
+          await post({ hook_event_name: "TurnStarted", turn_id: "2", origin_kind: "task", prompt: taskNotification("bash-fixture-job") });
+          await post({ hook_event_name: "Stop", turn_id: "2", stop_hook_active: false });
+          // The report callback must settle while the final wire entries are absent.
+          await expect.poll(() => original.events.map(event => event.type === "task_notification" ? event.taskId : event.type)).toContain("bash-fixture-job");
+          await realDelay(85);
+          if (scenario === "owner abort") abort.abort();
+          if (scenario === "review interrupted") await post({ hook_event_name: "Interrupt", turn_id: "2", reason: "fixture interrupted" });
+          if (scenario === "new user") {
+            const next = adapter.sendUserMessage(server.sessionId, { text: input, files: [], onEngineEvent: newer.onEngineEvent });
+            await waitFor(() => server.prompts.length === 2);
+            await post({ hook_event_name: "TurnStarted", turn_id: "3", origin_kind: "user", prompt: promptText(server, 1) });
+            server.sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Independent sample response." } });
+            server.respondPrompt();
+            await next;
+          }
+          const late = [
+            { type: "tools.update_store", key: "todo", value: titles.map(title => ({ title, status: "done" })) },
+            { type: "turn.ended", turnId: 2, reason: scenario === "cancelled wire" ? "cancelled" : "completed" },
+          ];
+          await appendFile(kimiWirePath(root), late.map(record => JSON.stringify({ agentId: "main", ...record }) + "\n").join(""));
+          const count = () => original.record.entries.filter(entry => entry.kind === "plan").at(-1) &&
+            publicPlanPreview(original.record.entries, summarizeRun(original.record, "done"))?.items.filter(item => item.status === "completed").length;
+          if (scenario === "settled") await expect.poll(count).toBe(5);
+          else {
+            await realDelay(260); // Past the next retry, with the late proof already on disk.
+            expect(count()).toBe(1);
+            expect(newer.events.some(event => event.type === "plan_update" && event.continuation)).toBe(false);
+          }
+          expect(summarizeRun(original.record, "done")).toMatchObject({ id: first.id, phase: "done", endedAt: first.endedAt });
+        } finally { await adapter.destroy(); await rm(root, { recursive: true, force: true }); }
+      },
+    );
+
     /** Two detached tasks whose results Kimi has already reviewed (as when a
      * notification is steered into an earlier turn) and therefore tombstoned. */
     async function reviewTwoTasks(harness: ReturnType<typeof createHarness>, adapter: KimiAcpAdapter, taskEvents: EngineStreamEvent[]) {

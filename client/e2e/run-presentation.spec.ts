@@ -438,6 +438,33 @@ for (const { width, engine } of [
         return { messageId: reply.id, runId: run.id, phase: run.phase, endedAt: run.endedAt };
       };
       const original = await storedReply();
+      const reportName = "latest-sample-report.txt";
+      const activity = () => page.evaluate(async conversationId => {
+        for (const { name } of await indexedDB.databases()) {
+          if (!name) continue;
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open(name);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          try {
+            if (!db.objectStoreNames.contains("activity")) continue;
+            const row = await new Promise<{ preview: string; at: number; lastContentSeq: number } | undefined>((resolve, reject) => {
+              const request = db.transaction("activity").objectStore("activity").get(conversationId);
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            if (row) return { preview: row.preview, at: row.at, seq: row.lastContentSeq };
+          } finally { db.close(); }
+        }
+      }, chat.id);
+      await gateway.send(chat.id, { file: { source: Buffer.from("Sample report"), fileName: reportName } });
+      await expect.poll(async () => (await activity())?.preview).toBe(reportName);
+      const reportActivity = (await activity())!;
+      const before = [];
+      for await (const frame of hub.store.snapshotFrames("owner", chat.id, 0)) before.push(frame);
+      const originalActivity = before.find(frame => frame.type === "snapshot.message" && frame.message.id === original.messageId);
+      if (originalActivity?.type !== "snapshot.message") throw new Error("Missing original run card in snapshot");
       const titles = ["读取配置", "核对示例记录并整理结果", "检查日期", "核对备注", "整理摘要"];
       for (const completed of [2, 3, 5]) {
         await emit({
@@ -448,6 +475,19 @@ for (const { width, engine } of [
         await expect(planCard.locator(".run-plan-count")).toHaveText(`${completed}/5`);
         await expect(planCard.locator(".run-plan-item.is-in-progress, .spin")).toHaveCount(0);
         expect(await storedReply()).toEqual(original);
+        expect(await activity()).toEqual(reportActivity);
+      }
+      for (const after of [0, reportActivity.seq]) {
+        const frames = [];
+        for await (const frame of hub.store.snapshotFrames("owner", chat.id, after, { incremental: after > 0 })) frames.push(frame);
+        if (after > 0) expect(frames[0]).toMatchObject({ type: "snapshot.begin", mode: "merge" });
+        const revised = frames.find(frame => frame.type === "snapshot.message" && frame.message.id === original.messageId);
+        expect(revised).toMatchObject({
+          type: "snapshot.message",
+          contentSeq: originalActivity.contentSeq,
+          contentAt: originalActivity.contentAt,
+          unreadSeq: originalActivity.unreadSeq,
+        });
       }
       await expect(page.locator(".native-run")).toHaveCount(1);
       await expect(page.locator(".native-run-status")).toContainText("已完成");
@@ -455,6 +495,7 @@ for (const { width, engine } of [
       await page.reload(); await waitForClientOnline(page); await enterMobileChat(page, chat.title);
       await expect(planCard.locator(".run-plan-count")).toHaveText("5/5");
       await expect(planCard).toHaveClass(/is-complete/);
+      expect(await activity()).toEqual(reportActivity);
     }
 
     // 6. System Dark Mode completed plan uses high-contrast light green (#86efac), not light-mode #15803d.
