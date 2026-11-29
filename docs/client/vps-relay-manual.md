@@ -520,18 +520,22 @@ all of them while it lasts, as it could for the one before.
 
 For a new relay, choose **TCP only (default)** or **TCP + experimental screen
 UDP**. TCP alone supports regular connections and screen viewing. For UDP, use a
-compatible relay, Host and viewer. On a dedicated relay, interactive apply asks
-before SSH when no mode is specified. Press 1 or Enter for TCP, 2 to enter the
-VPS public IPv4, or q to cancel. Automation can omit UDP configuration or
-explicitly pass `--tcp-only` for a TCP deployment. For UDP, add
-`--screen-udp <VPS public IPv4>` to `hub relay deploy`. Use `--dry-run --human`
-to check the selected mode and ports. The installer adds IPv4 UDP on the shared
-tunnel port. Open **UDP on that same port** in the cloud security group. Per-host
-HTTPS and the existing tunnel still use TCP. Compatible endpoints can negotiate
-UDP at 720p/1080p. 2K and Up to 3K also use UDP when the Host, capture App
-and viewer support HD UDP and deliver full-size media. Their fallback is
-H.264/TCP. Retain existing relay settings
-when adding another host.
+compatible relay, Host and viewer. With no transport flag or saved setting in the
+deployment file, apply first checks the dedicated VPS over read-only SSH and
+preserves its installed preference. Only a fresh interactive install asks.
+Press 1 or Enter for TCP, 2 to enter the VPS public IPv4, or q to cancel.
+A fresh non-interactive install defaults to TCP. To choose TCP explicitly, pass
+`--tcp-only` with a file that omits `relay.screenUdp`. For UDP, add
+`--screen-udp <VPS public IPv4>` to `hub relay deploy`. `--dry-run --human`
+shows the local plan and leaves the installed preference unknown.
+
+The installer adds IPv4 UDP on the shared tunnel port. Open **UDP on that same
+port** in the cloud security group. Viewers keep their HTTPS entry and pairing.
+All qualities share the **UDP boost (experimental)** checkbox, off by default.
+Compatible Host and viewer versions can negotiate UDP at 720p/1080p. 2K and
+Up to 3K require HD UDP on both ends ([#307](https://github.com/cloveric/tarobird/pull/307));
+either missing capability or failed UDP leaves H.264 over TCP. Retain existing
+relay settings when adding another host.
 
 On a shared VPS, use the existing service and upgrade procedure. In the relay
 runtime configuration, add `"screenUdp": { "address": "<VPS public IPv4>" }`.

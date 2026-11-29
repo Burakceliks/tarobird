@@ -15,7 +15,7 @@ const join: ScreenJoin = {
     display: { id: "display", nativeId: "1", name: "Synthetic display", revision: 1, x: 0, y: 0, width: 640, height: 360, scale: 1, rotation: 0 } },
   controlTicket: "c".repeat(43), mediaTicket: "m".repeat(43), expiresAt: 31000, serverTime: 1000,
 };
-async function fixture() {
+async function fixture(rtc = false) {
   const window = new EventTarget(), origin = "https://screen-fixture.invalid";
   const bounds = vi.fn(() => ({ left: 10, top: 20, width: 640, height: 360 }));
   const drawImage = vi.fn(), canvas = { width: 640, height: 360, getBoundingClientRect: bounds, getContext: () => ({ drawImage }), focus() {} };
@@ -31,7 +31,8 @@ async function fixture() {
     decode(chunk: { timestamp: number }) { this.callbacks.output({ timestamp: chunk.timestamp, close() {} }); }
   });
   const port = { onmessage: undefined as ((event: { data: unknown }) => void) | undefined, postMessage: vi.fn(), start() {}, close() {} };
-  const viewer = new RemoteScreenViewer(join, canvas as unknown as HTMLCanvasElement, () => {});
+  const viewer = new RemoteScreenViewer(rtc ? { ...join, rtc: true } : join, canvas as unknown as HTMLCanvasElement, () => {},
+    rtc ? { rtcSignaling: { request: vi.fn(), signOffer: vi.fn(), verifyAnswer: vi.fn() } } : {});
   cleanups.push(() => viewer.dispose()); await viewer.open({});
   const args = bridge.invoke.mock.calls.find(call => call[0] === "screen_viewer_open")![1] as { channelId: string };
   const attach = () => {
@@ -183,4 +184,13 @@ it("a new movement after a delayed timer supersedes it without a duplicate send"
     await vi.advanceTimersByTimeAsync(40);
     expect(f.inputs().map(v => v.event)).toEqual([{ kind: "move", x: .1, y: .5 }, { kind: "move", x: .8, y: .5 }]);
   } finally { clock.mockRestore(); }
+});
+
+it("clears the retired UDP diagnosis while waiting for a new picture after resuming", async () => {
+  const { viewer } = await fixture(true);
+  viewer.state.rtcProgress = "trying";
+  viewer.state.rtcHdDecoderUnavailable = true;
+  viewer.visibility(false);
+  viewer.visibility(true);
+  expect(viewer.state).toMatchObject({ rtcProgress: "waiting", rtcHdDecoderUnavailable: false, fresh: false });
 });

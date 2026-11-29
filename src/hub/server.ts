@@ -2307,7 +2307,10 @@ export class HubServer {
         rtcHd: url.searchParams.get("screenRtcHd") === "1",
         windows: url.searchParams.get("includeWindows") === "1",
         udpStatus: url.searchParams.get("includeUdpStatus") === "1",
+        udpRelaySelection: url.searchParams.get("includeScreenUdpRoute") === "1",
         rtc: url.searchParams.get("screenRtc") === "1",
+        rtcRelayFirst: url.searchParams.get("screenRtcRelayFirst") === "1",
+        relayId: /^relay:([^:]+):/.exec(source)?.[1],
         route: this.screenRouteFromSource(source),
       };
       if (route === "/api/screens/status" && req.method === "GET") { await reply(200, await this.remoteScreen.status(session, screenViewer)); return; }

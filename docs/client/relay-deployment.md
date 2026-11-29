@@ -72,24 +72,31 @@ For a new relay, choose one of these screen transport modes:
 - **TCP + experimental screen UDP.** Pass `--screen-udp <VPS public IPv4>`
   or set `relay.screenUdp`. The installer adds IPv4 UDP on the shared tunnel
   port. Allow that UDP port in the VPS cloud security group as well. The
-  existing mTLS tunnel and each host's HTTPS port still use TCP. Compatible
-  endpoints can negotiate UDP at 720p/1080p. 2K and Up to 3K require HD UDP
-  support from the Host, capture App and viewer. They use H.264/TCP if that
-  capability is unavailable or a full-size UDP picture cannot be sustained.
+  existing mTLS tunnel and each host's HTTPS port still use TCP. Viewers keep
+  their HTTPS address and pairing and enter no UDP port.
 
-An interactive apply asks before opening SSH when there is no transport flag or
-`relay.screenUdp` setting. Choose 2 to enter the VPS public IPv4 address, or
-press q, Ctrl+C or Ctrl+D to cancel before deployment. Redirected input or
-output, dry run, `--json`, an explicit transport flag and saved `relay.screenUdp`
-all skip the prompt. Without a selection or saved setting, non-interactive apply
-uses TCP. When redeploying, use the existing deployment file. Pass
-`--tcp-only` to skip the prompt on a terminal redeploy of an existing TCP
-configuration. A saved UDP setting and its pilot allowlist are retained.
-`--tcp-only` rejects that configuration so it cannot disable UDP by accident.
+All qualities use the same **UDP boost (experimental)** checkbox, off by default.
+Compatible endpoints can negotiate UDP at 720p/1080p. 2K and Up to 3K also need
+the separate HD UDP media capability on both the Host and viewer
+([#307](https://github.com/cloveric/tarobird/pull/307)). Those qualities use
+H.264 over TCP when either endpoint lacks that capability or UDP fails.
+
+With neither a transport flag nor `relay.screenUdp`, apply first checks the
+VPS over read-only SSH and preserves an existing TCP or UDP preference.
+Only a fresh interactive install asks. Choose 2 to enter the VPS public IPv4
+address or press q, Ctrl+C or Ctrl+D to cancel before applying. A fresh
+non-interactive install defaults to TCP. Reuse the existing deployment file
+and certificates on upgrade. `--screen-udp` with an address alone retains an
+existing pilot allowlist. `--tcp-only` requires a file without `relay.screenUdp`.
+If the inherited preference changes before apply, review the current setting
+and rerun deployment to generate a fresh plan.
 
 Add `--human` to dry run or apply for a readable plan or receipt.
-Dry run defaults to JSON and reports the planned
-`screenTransport` and ports. Apply preserves the legacy stdout by default.
+Dry run defaults to JSON and reports the local plan's `screenTransport` and
+ports. If the mode depends on an installed VPS preference,
+`screenTransportResolved` is `false` and `screenTransport` shows only the
+fresh-install default for compatibility. Human output labels the mode
+unknown offline. Apply preserves the legacy stdout by default.
 Use `--json` on apply for a single JSON document with the validated relay health
 and `screenUdp` evidence. `screenUdp.configured` records the applied setting.
 `screenUdp.reachableFromOperator` is true for a correlated STUN reply, false

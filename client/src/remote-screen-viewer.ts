@@ -5,9 +5,10 @@ import { ScreenMetricsTracker, type ScreenPerformanceSnapshot, type ScreenRouteK
 import { electronScreenViewerTransport, type ScreenViewerChannel, type ScreenViewerPort, type ScreenViewerTransport } from "./screen-viewer-transport.js";
 
 import { SCREEN_RTC_SEQUENCE_START, type ScreenRtcFrame } from "../../src/client-protocol/screen-rtc.js";
-import { ScreenRtcReceiver, type ScreenRtcSignaling, type RtcDraw, type RtcStats } from "./screen-rtc-receiver.js";
+import { ScreenRtcReceiver, type ScreenRtcSignaling, type RtcDraw, type RtcFailure, type RtcStats } from "./screen-rtc-receiver.js";
 
-export type ViewerState = { state: string; reason?: string; controlAllowed?: boolean; controlling: boolean; pending: boolean; fresh: boolean; width?: number; height?: number; metrics?: ScreenPerformanceSnapshot; rtcHdDecoderUnavailable?: boolean };
+export type ViewerRtcProgress = "not_negotiated" | "waiting" | "trying" | RtcFailure;
+export type ViewerState = { state: string; reason?: string; controlAllowed?: boolean; controlling: boolean; pending: boolean; fresh: boolean; width?: number; height?: number; metrics?: ScreenPerformanceSnapshot; rtcProgress?: ViewerRtcProgress; rtcHdDecoderUnavailable?: boolean };
 /** Desktop input validity: this window is focused and visible and the canvas
  * holds focus, so clicking the chat input stops remote control at once. */
 export function screenCanvasFocused(canvas: HTMLCanvasElement) { return document.hasFocus() && document.activeElement === canvas && document.visibilityState === "visible"; }
@@ -58,6 +59,7 @@ export class RemoteScreenViewer {
   private readonly flight: number; private readonly reportHeld: boolean;
   constructor(readonly join: ScreenJoin, private canvas: HTMLCanvasElement, private change: (state: ViewerState) => void, options: RemoteScreenViewerOptions = {}) {
     this.rtcSignaling = options.rtcSignaling;
+    this.state.rtcProgress = join.rtc && options.rtcSignaling ? "waiting" : "not_negotiated";
     this.tcpRoute = options.routeHint ?? "tcp_default";
     this.udpRequested = options.udpRequested ?? join.rtc === true;
     this.channel = (options.transport ?? electronScreenViewerTransport)(join);
@@ -77,7 +79,7 @@ export class RemoteScreenViewer {
       const now = performance.now();
       const fresh = !!this.picture && now - this.picture.at < 1500;
       if (!fresh && this.state.fresh) { this.release(); this.update({ fresh: false }); }
-      if (this.rtcActive && now - (this.picture?.at ?? this.rtcStartedAt) > 2200) this.rtc?.stop();
+      if (this.rtcActive && now - (this.picture?.at ?? this.rtcStartedAt) > 2200) this.rtc?.stop("media");
       if (fresh && this.lease && this.visible && this.focused() && this.usedChallenge !== this.lease.challenge) {
         this.usedChallenge = this.lease.challenge;
         this.send({ type: "renew", leaseId: this.lease.id, challenge: this.lease.challenge, frameSequence: this.picture!.sequence });
@@ -132,8 +134,9 @@ export class RemoteScreenViewer {
   private startRtc() {
     if (this.rtc || !this.join.rtc || !this.rtcSignaling || !this.visible || this.disposed || !this.stream) return;
     const rtc = this.rtc = new ScreenRtcReceiver(this.join, this.rtcSignaling, picture => this.drawRtc(picture),
-      stamp => this.ackRtc(stamp), stats => this.updateRtcStats(stats), () => this.fallbackRtc());
-    if (this.state.rtcHdDecoderUnavailable) this.update({ rtcHdDecoderUnavailable: false });
+      stamp => this.ackRtc(stamp), stats => this.updateRtcStats(stats), () => this.fallbackRtc(),
+      failure => { if (!this.disposed && this.visible) this.update({ rtcProgress: failure }); });
+    this.update({ rtcProgress: "trying", rtcHdDecoderUnavailable: false });
     void rtc.start(this.stream).then(started => {
       if (!started && this.rtc === rtc && this.visible && !this.disposed) this.update({ rtcHdDecoderUnavailable: true });
     });
@@ -286,7 +289,8 @@ export class RemoteScreenViewer {
     if (!visible) { this.rtc?.stop(); this.rtc = undefined; }
     this.stream = undefined; this.closeDecoder(); ++this.streamEpoch; this.picture = undefined; this.frames.clear();
     this.metricsTracker.resetStream(this.minimumGeneration);
-    this.sendVisibility(); this.update({ fresh: false });
+    this.sendVisibility();
+    this.update({ fresh: false, rtcProgress: this.join.rtc && this.rtcSignaling ? "waiting" : "not_negotiated", rtcHdDecoderUnavailable: false });
   }
   wheel(event: Extract<ScreenInputEvent, { kind: "wheel" }>) {
     if (!this.lease || !this.state.controlling || !this.state.fresh || !this.visible || !this.focused()) return;

@@ -1763,7 +1763,7 @@ export class HubConnection {
     await this.httpRequest(`${HOST_TERMINALS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" }, { ms: 10_000, code: "terminal_request_timeout" });
   }
   async screenStatus() {
-    return screenStatusSchema.parse(await this.screenRequest(this.state.screenUdpBoostAvailable ? "/api/screens/status?includeWindows=1&includeUdpStatus=1&screenRtc=1" : "/api/screens/status?includeWindows=1"));
+    return screenStatusSchema.parse(await this.screenRequest(this.state.screenUdpBoostAvailable ? "/api/screens/status?includeWindows=1&includeUdpStatus=1&screenRtc=1&includeScreenUdpRoute=1" : "/api/screens/status?includeWindows=1"));
   }
   async screenConfigure(raw: ScreenConfigure) {
     return this.duringMutation(async () => {
@@ -1789,7 +1789,7 @@ export class HubConnection {
     // the actual dimensions after the first TCP picture, and only if the
     // Host enabled UDP for this session. Old Hosts ignore the query flag.
     const join = screenJoinSchema.parse(await this.screenRequest(
-      `/api/screens/sessions?includeWindows=1${rtcHd ? "&screenRtcHd=1" : ""}${rtc ? "&screenRtc=1" : ""}`,
+      `/api/screens/sessions?includeWindows=1${rtcHd ? "&screenRtcHd=1" : ""}${rtc ? "&screenRtc=1&screenRtcRelayFirst=1" : ""}`,
       { method: "POST", body: JSON.stringify(input) }));
     const openEndMs = Date.now(), openMonoRtt = Math.max(0, performance.now() - openMonoStart);
     const serverTimeOffsetMs = estimateServerTimeOffset(join.serverTime, openStartMs, openEndMs, openMonoRtt);

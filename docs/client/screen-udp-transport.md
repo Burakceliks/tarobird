@@ -61,6 +61,46 @@ Configure one pilot Host with the relay's fingerprint allowlist.
 When the external TCP port is mapped to a different relay port, TCP forwarding
 continues and the mismatched UDP endpoint is ignored.
 
+An online authenticated TCP ingress without UDP may use one ready alternate.
+The Host requires the same configured VPS address, local Hub TLS listener,
+relay CA and Host client certificate. Each tunnel verifies its own server name.
+Only an online tunnel that received an eligible UDP endpoint on its own mTLS
+connection is a candidate. The VPS will announce it only to a Host allowed by
+its screen UDP policy.
+
+The ingress takes precedence when it advertises UDP. A lease refusal or
+outage on a known UDP ingress stays on TCP. A TCP-only ingress uses its
+unique eligible alternate automatically. With several eligible alternates it
+stays on TCP and Host settings show the ambiguity. The Host administrator
+can set `screenUdpFallbackRelayId` on that ingress to an existing alternate
+entry's ID. An unavailable or mismatched explicit selection stays on TCP
+without automatic substitution.
+
+The viewer retains its HTTPS address and pairing. TCP and signaling stay on
+the original route. A supporting viewer can try the nominated relay first
+after the TCP picture appears. The actual media socket's authenticated
+origin governs lease allocation. The lease and first confirmed-relay-picture
+audit records include the selected relay ID and selection mode. Host settings
+show the mode or failure reason without addresses or credentials, and older
+viewers can continue using the original session and status shapes.
+
+Standard VPS deployment keeps one HTTPS entry for each Host. For an in-place
+upgrade, reuse its deployment file and existing certificates. Apply without
+transport flags uses the choice in the file or checks the installed preference
+over read-only SSH before any fresh-install prompt. If that preference changes
+before apply, review the current setting and rerun deployment. The server
+administrator handles UDP on the shared tunnel port. Viewer setup only needs
+the existing HTTPS entry.
+A dry run uses the local file and leaves any installed preference unknown.
+
+This ordering draws on [RustDesk's path-aware connect and relay retry](https://github.com/rustdesk/rustdesk/blob/1210eb292c7b91b2435b7f53b5e4ae57a3805cca/src/client.rs#L1399).
+Its rendezvous and simultaneous candidate sessions do not fit the Host's
+single authorized RTC attempt, so they are not part of this change.
+[Moonlight's IDR recovery](https://github.com/moonlight-stream/moonlight-common-c/blob/b618ef257573b49d779ed8bf47ff1f46deca7154/src/VideoDepacketizer.c#L132)
+was compared with the existing TCP generation and keyframe recovery.
+The recovery changes no timers or frame admission here. No upstream source is
+incorporated.
+
 [English deployment guide](vps-relay-manual.md#optional-udp-boost-for-remote-screens) ·
 [中文部署指南](vps-relay-manual.zh-CN.md#可选的远程屏幕-udp-加速)
 
