@@ -439,7 +439,7 @@ Yes. TaroBird runs the official `kimi`, `dsh`, `agy` and `pi` CLIs, plus oh-my-p
 <details>
 <summary><b>How is TaroBird different from other phone apps for coding agents?</b></summary>
 
-Many of them focus on one agent at a time. TaroBird manages several agents the way a messaging app manages contacts: each official CLI is a Bot, Bots can join one group and discuss, Agent Bus runs visual multi-Bot workflows on desktop, and Bots on different computers can hand work to each other once you allow it. It is self-hosted, and it is a chat-style ADE rather than an editor-based IDE.
+Many of them focus on one agent at a time. TaroBird manages several agents the way a messaging app manages contacts: each official CLI is a Bot, Bots can join one group and discuss, Agent Bus runs visual multi-Bot workflows on desktop, and Bots on different computers can hand work to each other once you allow it. It is self-hosted, and it is a chat-style ADE: desktop and phone share one IM-style interface.
 
 </details>
 

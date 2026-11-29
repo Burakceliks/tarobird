@@ -439,7 +439,7 @@ TaroBird 是开源、自托管的 AI 智能体 IM，也是一个聊天式的 ADE
 <details>
 <summary><b>和其他在手机上用编程智能体的 App 有什么不同？</b></summary>
 
-很多同类 App 一次只管一个智能体。TaroBird 像聊天软件管理联系人一样管理多个智能体：每个官方 CLI 是一个 Bot，多个 Bot 可以进同一个群讨论，桌面端的 Agent Bus 可以编排多 Bot 流程，不同电脑上的 Bot 在你授权后还能互相派活。它是自托管的，是聊天式的 ADE，不是带编辑器的 IDE。
+很多同类 App 一次只管一个智能体。TaroBird 像聊天软件管理联系人一样管理多个智能体：每个官方 CLI 是一个 Bot，多个 Bot 可以进同一个群讨论，桌面端的 Agent Bus 可以编排多 Bot 流程，不同电脑上的 Bot 在你授权后还能互相派活。它是自托管的聊天式 ADE，桌面和手机共用同一个 IM 式界面。
 
 </details>
 
