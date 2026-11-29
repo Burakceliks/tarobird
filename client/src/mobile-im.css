@@ -94,7 +94,7 @@
   .mobile-home .mh-connection-detail p { margin:0; overflow-wrap:anywhere; }
   .mobile-home .mh-connection-detail p + p { margin-top:2px; }
   /* After closing: a small dot by the title while still offline; tap brings the notice back. */
-  .mobile-home .mh-offline-dot { display:grid; place-items:center; flex:none; width:32px; height:32px; margin-left:2px; padding:0; border:0; border-radius:50%; background:transparent; }
+  .mobile-home .mh-offline-dot { display:grid; place-items:center; flex:none; width:44px; height:44px; margin-block:-6px; margin-left:2px; padding:0; border:0; border-radius:50%; background:transparent; }
   .mobile-home .mh-offline-dot > i { width:8px; height:8px; border-radius:50%; background:#f59e0b; box-shadow:0 0 0 2px var(--bg); }
   .mobile-home .mh-heading:has(> .mh-offline-dot) { display:flex; flex-wrap:wrap; align-items:center; }
   .mobile-home .mh-heading:has(> .mh-offline-dot) > .mh-title { flex:0 1 auto; min-width:0; }

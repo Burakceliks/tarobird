@@ -53,6 +53,7 @@ test('phone inbox keeps connection recovery without a persistent hidden-history 
     await expect(notice).toHaveCount(0);
     const dot = home.getByRole('button', {name:'「example-mac」未连接，显示连接提示',exact:true});
     await expect(dot).toBeVisible();
+    expect(await dot.boundingBox()).toMatchObject({width:44, height:44});
     await dot.click();
     await expect(notice).toBeVisible(); await expect(dot).toHaveCount(0);
     await notice.getByRole('button', {name:'关闭连接提示',exact:true}).click();

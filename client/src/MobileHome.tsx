@@ -255,11 +255,11 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
   const scoped = tab === 'messages' && !!botScope;
   const title = scoped ? scopeBot ? t('{0} 的对话', scopeBot.name) : t('Bot 已不可用')
     : tab === 'messages' ? t('消息') : tab === 'bots' ? t('Bot') : t('我的');
-  // Closing the notice lasts for this outage of this Host; reconnecting (or the kind of outage changing) shows it again.
-  const noticeHost = scopeHost ?? activeHost, episode = offlineEpisode(noticeHost);
-  const [dismissedEpisode, setDismissedEpisode] = useState<string>();
-  const noticeHidden = !!episode && dismissedEpisode === episode;
-  useEffect(() => { if (!episode && dismissedEpisode) setDismissedEpisode(undefined); }, [episode, dismissedEpisode]);
+  const noticeHost = scopeHost ?? activeHost;
+  const episode = noticeHost && !noticeHost.viewingHistory ? offlineEpisode(noticeHost.connection) : undefined;
+  const noticeHidden = useSyncExternalStore(subscribeNoticeDismissals,
+    () => !!noticeHost && episode !== undefined && dismissedNotices.get(noticeHost.connection)?.episode === episode,
+    () => false);
   const pane: PaneProps = { ...props, rows: scopedRows, hiddenConversations: scopedRows.length < scopedAllRows.length, activeHost, needle, query, filter, locale, botScope, browseBot, botCounts, openActions };
 
   const header = (<>
@@ -269,7 +269,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
           {scoped && <button type="button" className="mh-icon-button" aria-label={t('显示全部 Bot 的对话')} onClick={() => setScope(undefined)}><ArrowLeft size={22}/></button>}
           <div className="mh-heading">
             <h1 className="mh-title" title={title}>{title}</h1>
-            {noticeHidden && tab !== 'me' && noticeHost && <button type="button" className="mh-offline-dot" aria-label={t('「{0}」未连接，显示连接提示', noticeHost.name)} title={t('「{0}」未连接，显示连接提示', noticeHost.name)} onClick={() => setDismissedEpisode(undefined)}><i aria-hidden="true"/></button>}
+            {noticeHidden && tab !== 'me' && noticeHost && <button type="button" className="mh-offline-dot" aria-label={t('「{0}」未连接，显示连接提示', noticeHost.name)} title={t('「{0}」未连接，显示连接提示', noticeHost.name)} onClick={() => setNoticeDismissal(noticeHost.connection)}><i aria-hidden="true"/></button>}
             {scoped && hosts.length > 1 && scopeHost && <span className="mh-scope-host">{scopeHost.name}</span>}
           </div>
           {tab !== 'me' && <button ref={searchTrigger} type="button" className="mh-icon-button" aria-label={searching ? t('关闭搜索') : t('搜索会话或 Bot')} aria-expanded={searching} onClick={() => {
@@ -290,7 +290,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
         /></div>}
       </header>
       {props.notice}
-      {tab !== 'me' && !noticeHidden && <HomeConnectionNotice host={noticeHost} manage={() => props.open('hosts')} dismiss={() => setDismissedEpisode(episode)}/>}
+      {tab !== 'me' && !noticeHidden && noticeHost && episode !== undefined && <HomeConnectionNotice key={noticeHost.id + ':' + episode} host={noticeHost} manage={() => props.open('hosts')} dismiss={() => setNoticeDismissal(noticeHost.connection, episode)}/>}
   </>);
   return (
     <ListAvatarSize.Provider value={mobileListAvatarSizes[props.density ?? 'standard']}><div className="mobile-home" data-tab={tab} data-bulk={bulk?.active || undefined}>
@@ -309,10 +309,34 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
 /** The desktop connection pill is hidden on phones. Keep recovery visible even
  * when filtering disconnected Bots leaves a nonempty list of groups.
  * One line (owner, 2026-11-29): the title, retry and close; tapping the line shows why. */
-function offlineEpisode(host?: MobileHost): string | undefined {
-  if (!host || host.viewingHistory || host.connection.state.status === 'online') return undefined;
-  return `${host.id}\u0000${host.connection.isReadOnly || host.connection.isClosed ? 'blocked' : 'retrying'}`;
+function offlineEpisode(connection: HubConnection): string | undefined {
+  if (connection.state.status === 'online') return undefined;
+  return `${connection.sessionEpoch}:${connection.isReadOnly || connection.isClosed ? 'blocked' : 'retrying'}`;
 }
+
+// Each Host workspace renders its own phone home. A dismissal follows the
+// connection across those views and expires even while another Host is shown.
+const dismissedNotices = new WeakMap<HubConnection, { episode: string; unsubscribe: () => void }>();
+const noticeListeners = new Set<() => void>();
+function subscribeNoticeDismissals(listener: () => void) {
+  noticeListeners.add(listener);
+  return () => { noticeListeners.delete(listener); };
+}
+function setNoticeDismissal(connection: HubConnection, episode?: string) {
+  const previous = dismissedNotices.get(connection);
+  if (previous?.episode === episode) return;
+  previous?.unsubscribe();
+  if (episode === undefined) {
+    dismissedNotices.delete(connection);
+  } else {
+    const unsubscribe = connection.subscribe(() => {
+      if (offlineEpisode(connection) !== episode) setNoticeDismissal(connection);
+    });
+    dismissedNotices.set(connection, { episode, unsubscribe });
+  }
+  for (const listener of noticeListeners) listener();
+}
+
 function HomeConnectionNotice({ host, manage, dismiss }: { host?: MobileHost; manage: () => void; dismiss: () => void }) {
   useLocale();
   const [open, setOpen] = useState(false);
