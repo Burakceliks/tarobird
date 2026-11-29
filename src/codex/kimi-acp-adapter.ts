@@ -1,4 +1,5 @@
 import { EngineTurnCancelledError } from "./adapter.js";
+import type { RunPlanItem } from "../client-protocol/run-plan.js";
 import { wholeFilePatch } from "../core/recorded-diff.js";
 import { KimiHistoryError, KimiHistoryReplay, kimiHistoryRejection } from "./kimi-history.js";
 import { isLogicalSessionId as isHostLogicalSessionId } from "../runtime/logical-session.js";
@@ -345,6 +346,12 @@ type KimiBackgroundContinuationWaiter = {
   abortHandler?: () => void;
 };
 
+type KimiPlanOwner = {
+  nativeTurnId: string;
+  onEngineEvent: NonNullable<PendingKimiTurn["onEngineEvent"]>;
+  lastReview?: number;
+};
+
 type KimiWorker = {
   initialized?: InitializeResponse;
   configOptions?: SessionConfigOption[];
@@ -364,6 +371,7 @@ type KimiWorker = {
   stderrDecoder: TextDecoder;
   stderrTail: string;
   pendingTurn: PendingKimiTurn | null;
+  foregroundPlanOwner?: KimiPlanOwner;
   /** Foreground turns that obtained this worker and have not finished. Covers
    *  the gap before pendingTurn is installed, so no idle release kills it. */
   turnReservations: number;
@@ -424,6 +432,7 @@ const DEFAULT_BACKGROUND_TASK_MAX_AGE_MS = 6 * 60 * 60_000;
 const DEFAULT_BACKGROUND_TASK_TOMBSTONE_TTL_MS = 6 * 60 * 60_000;
 const MAX_BACKGROUND_TASK_OUTPUT_BYTES = 64 * 1024;
 const MAX_KIMI_WIRE_TAIL_BYTES = 256 * 1024;
+const MAX_KIMI_PLAN_WIRE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_ACP_TERMINAL_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_ACP_TERMINAL_OUTPUT_BYTES = 64 * 1024 * 1024;
 const SUBAGENT_NOTIFICATION_GRACE_MS = 250;
@@ -948,7 +957,7 @@ async function listKimiSessionWirePaths(
   return wirePaths;
 }
 
-async function readKimiWireTailLines(wirePath: string): Promise<string[]> {
+async function readKimiWireTailLines(wirePath: string, maxBytes = MAX_KIMI_WIRE_TAIL_BYTES): Promise<string[]> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(wirePath, "r");
@@ -956,7 +965,7 @@ async function readKimiWireTailLines(wirePath: string): Promise<string[]> {
     if (!stats.isFile() || stats.size <= 0) {
       return [];
     }
-    const bytesToRead = Math.min(stats.size, MAX_KIMI_WIRE_TAIL_BYTES);
+    const bytesToRead = Math.min(stats.size, maxBytes);
     const start = stats.size - bytesToRead;
     const buffer = Buffer.alloc(bytesToRead);
     const { bytesRead } = await handle.read(buffer, 0, bytesToRead, start);
@@ -982,6 +991,61 @@ function parseKimiWireRecord(line: string): Record<string, unknown> | undefined 
   } catch {
     return undefined;
   }
+}
+
+/** Confirm a checklist written by a main-agent review of a process descended
+ * from this exact user turn. The store is session-wide; an intervening user
+ * turn breaks ownership even when the process still belongs to the old turn. */
+async function readKimiContinuationPlan(
+  engineHomePath: string | undefined,
+  sessionId: string,
+  ownerTurnId: string,
+  reviewTurnId: string,
+  taskId: string,
+): Promise<RunPlanItem[] | undefined> {
+  for (const wirePath of await listKimiSessionWirePaths(engineHomePath, sessionId)) {
+    if (path.basename(path.dirname(wirePath)) !== "main") continue;
+    const tasks = new Set<string>();
+    let activeTurn: string | undefined;
+    let owned = false;
+    let target = false;
+    let latest: RunPlanItem[] | undefined;
+    for (const line of await readKimiWireTailLines(wirePath, MAX_KIMI_PLAN_WIRE_BYTES)) {
+      if (!/"(?:turn\.prompt|turn\.ended|task\.started|tools\.update_store)"/.test(line)) continue;
+      const record = parseKimiWireRecord(line);
+      if (record?.agentId !== "main") continue;
+      if (record.type === "turn.prompt") {
+        const origin = record.origin as { kind?: unknown; taskId?: unknown } | undefined;
+        activeTurn = String(record.turnId ?? "");
+        if (origin?.kind === "user") {
+          tasks.clear();
+          owned = activeTurn === ownerTurnId;
+        } else {
+          owned = origin?.kind === "task" && typeof origin.taskId === "string" && tasks.has(origin.taskId);
+        }
+        target = owned && activeTurn === reviewTurnId && origin?.taskId === taskId;
+        latest = undefined;
+      } else if (record.type === "turn.ended" && String(record.turnId ?? "") === activeTurn) {
+        if (target) return latest;
+        owned = false;
+      } else if (owned && record.type === "task.started") {
+        const info = record.info as { kind?: unknown; detached?: unknown; taskId?: unknown } | undefined;
+        if (info?.kind === "process" && info.detached === true && typeof info.taskId === "string") tasks.add(info.taskId);
+      } else if (target && record.type === "tools.update_store" && record.key === "todo") {
+        latest = undefined;
+        if (!Array.isArray(record.value)) continue;
+        const items = record.value.flatMap((row: unknown): RunPlanItem[] => {
+          if (!row || typeof row !== "object") return [];
+          const { title, status } = row as { title?: unknown; status?: unknown };
+          if (typeof title !== "string" || !title.trim()) return [];
+          if (status === "done") return [{ content: title, status: "completed" }];
+          return status === "in_progress" || status === "pending" ? [{ content: title, status }] : [];
+        });
+        if (items.length === record.value.length) latest = items;
+      }
+    }
+  }
+  return undefined;
 }
 
 async function resolveKimiTaskOriginFromWire(
@@ -4635,6 +4699,11 @@ export class KimiAcpAdapter implements CodexAdapter {
         : { turnId: event.turnId, originKind: event.originKind };
       if (pending && ownPrompt) {
         pending.kimiTurnId = event.turnId;
+        if (event.originKind === "user") {
+          worker.foregroundPlanOwner = pending.onEngineEvent
+            ? { nativeTurnId: event.turnId, onEngineEvent: pending.onEngineEvent }
+            : undefined;
+        }
         pending.notifyKimiTurn?.();
       }
       worker.tools.clear();
@@ -5130,6 +5199,20 @@ export class KimiAcpAdapter implements CodexAdapter {
     });
   }
 
+  private async publishKimiContinuationPlan(worker: KimiWorker, continuation: KimiBackgroundContinuation): Promise<void> {
+    const owner = worker.foregroundPlanOwner;
+    const sessionId = worker.currentSessionId;
+    const reviewId = continuation.reviewTurnId;
+    const order = Number(reviewId);
+    if (!owner || !sessionId || !reviewId || !Number.isSafeInteger(order) || order <= (owner.lastReview ?? 0)
+      || (continuation.sessionId && continuation.sessionId !== sessionId)) return;
+    const todos = await readKimiContinuationPlan(this.engineHomePath, sessionId, owner.nativeTurnId, reviewId, continuation.taskId);
+    if (!todos || worker.removed || worker.currentSessionId !== sessionId || worker.foregroundPlanOwner !== owner
+      || order <= (owner.lastReview ?? 0)) return;
+    owner.lastReview = order;
+    await this.emitEngineEvent(owner.onEngineEvent, { type: "plan_update", continuation: true, todos, sessionId });
+  }
+
   private async finishKimiBackgroundContinuation(
     worker: KimiWorker,
     continuation: KimiBackgroundContinuation,
@@ -5203,6 +5286,9 @@ export class KimiAcpAdapter implements CodexAdapter {
       ).catch(() => undefined)
       : undefined;
     const assistantText = recoveredAssistantText?.trim() || streamedAssistantText;
+    // Plan recovery is optional for report/file delivery. The owner callback
+    // and the native launch chain fence it independently of the report route.
+    const planPublication = this.publishKimiContinuationPlan(worker, continuation).catch(() => undefined);
     if (continuation.lateAfterFallback && !assistantText && !capturedText && !terminal.errorText?.trim() && !terminal.note) {
       return;
     }
@@ -5236,6 +5322,7 @@ export class KimiAcpAdapter implements CodexAdapter {
       ...(deliverySummary ? { summary: deliverySummary } : {}),
       ...(intermediate || suppressUserDelivery ? { suppressUserDelivery: true } : {}),
     });
+    await planPublication;
   }
 
   private async handleKimiHookEvent(event: KimiHookEvent): Promise<void> {

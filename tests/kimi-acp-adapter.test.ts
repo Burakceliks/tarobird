@@ -3727,6 +3727,66 @@ describe("KimiAcpAdapter", () => {
       `<notification id="task:${taskId}:completed" type="task.completed" source_kind="background_task" source_id="${taskId}">done</notification>`
     );
 
+    it.each(["owned continuation", "empty store", "no store write", "malformed store", "child write", "unowned task", "new user turn", "unterminated review"])(
+      "updates a finished Kimi plan only from the exact main-agent continuation (%s)",
+      async (scenario) => {
+        const root = await mkdtemp(path.join(os.tmpdir(), "kimi-continuation-plan-"));
+        const harness = createHarness(), probe = nativeRunProbe();
+        const adapter = new KimiAcpAdapter("kimi", {
+          ...adapterOptions(harness), engineHomePath: root, hookRelayEnabled: true, hookTerminalGraceMs: 0,
+        });
+        try {
+          const turn = adapter.sendUserMessage("telegram-kimi-plan", { text: "Check sample records", files: [], onEngineEvent: probe.onEngineEvent });
+          await waitFor(() => harness.children[0]?.server.prompts.length === 1);
+          const server = harness.children[0].server;
+          const post = (body: Record<string, unknown>) => postKimiHook(harness, body);
+          await post({ hook_event_name: "TurnStarted", turn_id: "41", origin_kind: "user", prompt: promptText(server) });
+          await post({ hook_event_name: "TaskStarted", task_id: "bash-first", kind: "process", detached: true });
+          const todo = ["Check names", "Check dates", "Check totals", "Review notes", "Record findings"];
+          server.sendUpdate({
+            sessionUpdate: "plan",
+            entries: todo.map((content, i) => ({ content, priority: "medium", status: i === 0 ? "completed" : i === 1 ? "in_progress" : "pending" })),
+          });
+          server.sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The checks are running." } });
+          server.respondPrompt();
+          await turn;
+          const settled = summarizeRun(probe.record, "done");
+          expect(publicPlanPreview(probe.record.entries, settled)?.items.map(item => item.status))
+            .toEqual(["completed", "in_progress", "pending", "pending", "pending"]);
+
+          const start = (turnId: number, taskId?: string) => taskId === undefined
+            ? { type: "turn.prompt", turnId, origin: { kind: "user" } }
+            : { type: "turn.prompt", turnId, origin: { kind: "task", taskId } };
+          const stop = (turnId: number) => ({ type: "turn.ended", turnId, reason: "completed" });
+          const task = (taskId: string) => ({ type: "task.started", info: { taskId, kind: "process", detached: true } });
+          const todos = todo.map(title => ({ title, status: "done" }));
+          const records = [
+            start(41), task("bash-first"), stop(41),
+            start(42, "bash-first"), ...(scenario === "unowned task" ? [] : [task("bash-next")]), stop(42),
+            ...(scenario === "new user turn" ? [start(43), stop(43)] : []),
+            start(44, "bash-next"),
+            { type: "context.append_loop_event", event: { type: "tool.call", turnId: "44", name: "TodoList", args: { todos } } },
+            ...(scenario === "no store write" ? [] : [{
+              type: "tools.update_store", key: "todo",
+              value: scenario === "empty store" ? [] : scenario === "malformed store" ? [...todos, { status: "done" }] : todos,
+              agentId: scenario === "child write" ? "child" : "main",
+            }]),
+            ...(scenario === "unterminated review" ? [] : [stop(44)]),
+          ];
+          await writeKimiWire(root, records.map((record, index) => ({ agentId: "main", time: index + 1, ...record })));
+
+          await post({ hook_event_name: "TurnStarted", turn_id: "44", origin_kind: "task", prompt: taskNotification("bash-next") });
+          await post({ hook_event_name: "Stop", turn_id: "44", stop_hook_active: false });
+          await waitFor(() => probe.events.some(event => event.type === "task_notification" && event.taskId === "bash-next"));
+          const updated = summarizeRun(probe.record, "done");
+          expect(updated).toMatchObject({ id: settled.id, phase: "done", endedAt: settled.endedAt });
+          const items = publicPlanPreview(probe.record.entries, updated)?.items;
+          if (scenario === "empty store") expect(items).toBeUndefined();
+          else expect(items?.filter(item => item.status === "completed")).toHaveLength(scenario === "owned continuation" ? 5 : 1);
+        } finally { await adapter.destroy(); await rm(root, { recursive: true, force: true }); }
+      },
+    );
+
     /** Two detached tasks whose results Kimi has already reviewed (as when a
      * notification is steered into an earlier turn) and therefore tombstoned. */
     async function reviewTwoTasks(harness: ReturnType<typeof createHarness>, adapter: KimiAcpAdapter, taskEvents: EngineStreamEvent[]) {

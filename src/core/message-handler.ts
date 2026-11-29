@@ -3701,6 +3701,17 @@ export async function createCoreRunCardController(input: {
     isFinished: () => terminal,
     setPhase: (phase) => { if (!terminal && state.nativeRun && state.nativeRun.phase !== "stopping") { state.nativeRun.phase = phase; state.nativeRun.revision++; state.nativeRun.updatedAt = Date.now(); scheduleUpdate(true); } },
     apply: async (event) => {
+      if (event.type === "plan_update" && event.continuation) {
+        await enqueuePatch(async () => {
+          if (!state.nativeRun || input.abortSignal?.aborted || !["running", "delivering", "done"].includes(state.status)) return;
+          // Only this confirmed metadata may amend the original card after it
+          // settles. Reuse its message and status without replaying delivery.
+          recordRunEvent(state.nativeRun, event);
+          state = applyCoreEngineEvent(state, event);
+          await tryUpdate(renderCoreRunCard(state, input.locale));
+        });
+        return;
+      }
       // A late engine event after the card was finalized must not mutate the
       // rendered state, nor re-arm a patch that would revert the finished card.
       if (terminal) {

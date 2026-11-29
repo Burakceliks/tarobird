@@ -421,6 +421,28 @@ for (const width of [390, 1280]) test(`to-do plan panel keeps confirmed progress
     await expect(planCard.locator(".run-plan-item.is-awaiting-confirmation")).toContainText("完成未确认");
     await expect(planCard.locator(".run-plan-count")).toHaveText("1/5");
 
+    const storedReply = async () => {
+      const { messages } = await hub.store.listMessages("owner", chat.id);
+      const reply = messages.find(message => message.blocks.some(block => block.type === "card" && nativeRun(block)))!;
+      const run = reply.blocks.flatMap(block => block.type === "card" ? [nativeRun(block)] : []).find(Boolean)!;
+      return { messageId: reply.id, runId: run.id, phase: run.phase, endedAt: run.endedAt };
+    };
+    const original = await storedReply();
+    // A confirmed Kimi continuation revises this stored checklist on the same reply.
+    await emit({
+      type: "plan_update",
+      continuation: true,
+      todos: ["读取配置", "核对示例记录并整理结果", "检查日期", "核对备注", "整理摘要"].map(content => ({ content, status: "completed" })),
+    });
+    await expect(page.locator(".native-run")).toHaveCount(1);
+    await expect(page.locator(".native-run-status")).toContainText("已完成");
+    await expect(page.locator(".native-run-prose")).toContainText("任务完成。");
+    await expect(planCard.locator(".run-plan-count")).toHaveText("5/5");
+    expect(await storedReply()).toEqual(original);
+    await page.reload(); await waitForClientOnline(page); await enterMobileChat(page, chat.title);
+    await expect(planCard.locator(".run-plan-count")).toHaveText("5/5");
+    await expect(planCard).toHaveClass(/is-complete/);
+
     // 6. System Dark Mode completed plan uses high-contrast light green (#86efac), not light-mode #15803d.
     const prevInput = input;
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("完成全部步骤");

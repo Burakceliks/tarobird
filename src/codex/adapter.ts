@@ -354,6 +354,8 @@ type UnscopedEngineStreamEvent =
       /** A confirmed replacement snapshot, independent of tool-call lifecycle. */
       type: "plan_update";
       todos: import("../client-protocol/run-plan.js").RunPlanItem[];
+      /** Confirmed main-agent continuation, routed by its original foreground callback. */
+      continuation?: true;
       sessionId?: string;
     }
   | {

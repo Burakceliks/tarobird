@@ -93,7 +93,8 @@ export function recordRunEvent(record: RunRecord, event: EngineStreamEvent, now 
     record.phase = phase; // Child/review activity never changes the parent turn phase.
     return;
   }
-  if (record.endedAt || event.type === "task_notification") return;
+  if (event.type === "task_notification") return;
+  if (record.endedAt && !(event.type === "plan_update" && event.continuation)) return;
   record.updatedAt = now; record.revision++;
   const sameScope = (entry: RunEntry) => entry.scope?.id === scope?.id;
   const add = (entry: Omit<RunEntry, "seq" | "revision" | "at">) => update(record, { ...entry, ...(scope ? { scope } : {}), seq: record.entries.length + 1, revision: record.revision, at: now });
