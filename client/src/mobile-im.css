@@ -325,6 +325,16 @@
     background-color: var(--hover);
   }
 
+  /* Counts reuse the desktop sidebar badges (sidebar-layout.css), set beside the label. A chip with a count
+     gives back some side padding so the four filters still fit a 320px phone in English. */
+  .mobile-home .mh-chip > :is(.sidebar-unread-total, .sidebar-pending-total) {
+    margin-left: 3px;
+    vertical-align: 1px;
+  }
+  :root .mobile-home .mh-filters > .mh-chip:has(> .sidebar-unread-total, > .sidebar-pending-total) {
+    padding-inline: 8px;
+  }
+
   .mobile-home .mh-attention-help {
     margin: 8px 16px;
     color: var(--muted);

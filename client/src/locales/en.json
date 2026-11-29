@@ -779,6 +779,7 @@
   "成功": "Success",
   "错误": "Error",
   "待处理": "Pending",
+  "{0} 项待你处理": "{0} items waiting for you",
   "消息通道": "Message channel",
   "全部通道": "All channels",
   "会话标识": "Conversation identifier",

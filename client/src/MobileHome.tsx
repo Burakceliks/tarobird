@@ -29,6 +29,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
+  useId,
 } from 'react';
 import { CalendarClock, Archive as ArchiveIcon, ArrowLeft, Cpu, Settings, Bell, ShieldCheck, Wifi, WifiOff, RefreshCw, MonitorCog, Puzzle } from 'lucide-react';
 import type { Conversation } from '../../src/client-protocol/index.js';
@@ -44,6 +45,7 @@ import { useConversationHold } from './useConversationHold.js';
 import { MobileConversationActions } from './MobileConversationActions.js';
 import { mobileListAvatarSizes, type LayoutDensity } from './layout-density.js';
 import { getPluginRegistry, resolvePluginScopeId, type PluginStoreState } from './plugin-registry.js';
+import './sidebar-layout.css';
 
 const ListAvatarSize = createContext(48);
 
@@ -249,6 +251,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
   const activeHost = hosts.find((host) => host.id === activeHostId);
   const needle = query.trim().toLocaleLowerCase();
   const totalUnread = rows.reduce((sum, row) => sum + row.unread, 0);
+  const totalAttention = scopedRows.reduce((sum, row) => sum + row.attention.length, 0);
   const scoped = tab === 'messages' && !!botScope;
   const title = scoped ? scopeBot ? t('{0} 的对话', scopeBot.name) : t('Bot 已不可用')
     : tab === 'messages' ? t('消息') : tab === 'bots' ? t('Bot') : t('我的');
@@ -274,7 +277,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
           )}
         </div>
         {searching && <SearchField key={tab} inputRef={searchInput} value={query} onChange={setQuery} close={closeSearch} scoped={tab === 'messages' && !!botScope} />}
-        {tab === 'messages' && <div className="mh-filter-toolbar"><FilterBar value={filter} onChange={setFilter}/><MobileListOptions
+        {tab === 'messages' && <div className="mh-filter-toolbar"><FilterBar value={filter} onChange={setFilter} unread={totalUnread} attention={totalAttention}/><MobileListOptions
           hosts={hosts} registeredHostCount={totalHosts} activeHostId={activeHostId} scopedHostId={botScope?.hostId} visible={visible} disabled={!!bulk?.active}
           groupByHost={props.groupByHost ?? false} changeGroupByHost={props.changeGroupByHost}
           showDisconnectedBots={props.showDisconnectedBots ?? false} changeShowDisconnectedBots={props.changeShowDisconnectedBots}
@@ -845,20 +848,30 @@ function SearchField({ value, onChange, scoped, close, inputRef }: { value: stri
   );
 }
 
-function FilterBar({ value, onChange }: { value: MobileFilter; onChange: (value: MobileFilter) => void }) {
+/** Owner-picked mockup 30 A: the same red 未读 and amber 待处理 counts as the desktop sidebar filter. */
+function FilterBar({ value, onChange, unread, attention }: { value: MobileFilter; onChange: (value: MobileFilter) => void; unread: number; attention: number }) {
   const items: Array<[MobileFilter, string]> = [
     ['all', t('全部')],
     ['unread', t('未读')],
     ['attention', t('待处理')],
     ['groups', t('群组')],
   ];
+  const descriptionId = useId();
+  const counts: Partial<Record<MobileFilter, number>> = { unread, attention };
+  // The count is a description, so each chip keeps its plain name (未读 / 待处理) for screen readers and tests.
   return (
     <div className="mh-filters" data-tauri-drag-region="false" role="group" aria-label={t('筛选会话')}>
-      {items.map(([id, label]) => (
-        <button key={id} type="button" className="mh-chip" aria-pressed={value === id} onClick={() => onChange(id)}>
-          {label}
-        </button>
-      ))}
+      {items.map(([id, label]) => {
+        const count = counts[id] ?? 0;
+        return (
+          <button key={id} type="button" className="mh-chip" aria-pressed={value === id} aria-describedby={count > 0 ? `${descriptionId}-${id}` : undefined} onClick={() => onChange(id)}>
+            {label}
+            {count > 0 && <span className={id === 'unread' ? 'sidebar-unread-total' : 'sidebar-pending-total'} aria-hidden="true">{badgeText(count)}</span>}
+          </button>
+        );
+      })}
+      {unread > 0 && <span id={`${descriptionId}-unread`} className="mh-sr-only">{t('{0} 条未读', String(unread))}</span>}
+      {attention > 0 && <span id={`${descriptionId}-attention`} className="mh-sr-only">{t('{0} 项待你处理', String(attention))}</span>}
     </div>
   );
 }
