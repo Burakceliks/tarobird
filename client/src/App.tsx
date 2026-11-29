@@ -1836,7 +1836,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     const run = block.type === "card" ? runSummarySchema.safeParse(block.extra?.scopedRun) : undefined;
     return !!run?.success && isRunActive(run.data.phase);
   })), [claudeConversation, messages]);
-  const steeringCapability = useSteeringCapability(connection, selected, steerTargets.length === 1 && !steerTargets[0]!.includes(":") ? steerTargets[0] : undefined, visible && chatVisible && !archivedHere, replying || (transcribingActive ? " is-transcribing" : "") || (backgroundReporting ? " is-background" : ""));
+  const steeringCapability = useSteeringCapability(connection, selected, steerTargets.length === 1 && !steerTargets[0]!.includes(":") ? steerTargets[0] : undefined, visible && chatVisible && !archivedHere, replying || (transcribingActive ? " is-transcribing" : "") || (backgroundReporting ? " is-background" : ""), current?.type === "direct" && activeBot?.engine === "omp" && !!replying);
   const steeringAvailable = steeringCapability.supported && (!!replying || !transcribingActive);
   const piDirect = current?.type === "direct" && activeBot?.engine === "pi";
   const piOrOmpDirect = current?.type === "direct" && (activeBot?.engine === "pi" || activeBot?.engine === "omp");

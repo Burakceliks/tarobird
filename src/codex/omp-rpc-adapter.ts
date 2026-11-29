@@ -1,3 +1,5 @@
+import type { RunPlanItem } from "../client-protocol/run-plan.js";
+import { hostT } from "../locales/index.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -468,6 +470,32 @@ function formatSubagentProgress(payload: OmpSubagentProgressFrame["payload"]): s
   return undefined;
 }
 
+const OMP_COMPACTION_NOOP = new Set([
+  "Nothing to compact (session too small)",
+  "Nothing to compact (session too small or already rolled over)",
+  "Already compacted",
+]);
+
+function confirmedOmpTodo(result: unknown): RunPlanItem[] | undefined {
+  if (!result || typeof result !== "object" || !("details" in result) || ("isError" in result && result.isError === true)) return;
+  const details = result.details;
+  if (!details || typeof details !== "object" || !("phases" in details) || !Array.isArray(details.phases)) return;
+  if (!("storage" in details) || details.storage !== "session" && details.storage !== "memory") return;
+  const items: RunPlanItem[] = [];
+  for (const phase of details.phases) {
+    if (!phase || typeof phase.name !== "string" || !Array.isArray(phase.tasks)) return;
+    for (const task of phase.tasks) {
+      if (!task || typeof task.content !== "string" || !task.content.trim()) return;
+      // Dropped tasks are no longer part of the actionable checklist. Keep
+      // their native outcome in the actual tool result, never as completed.
+      if (task.status === "abandoned") continue;
+      if (task.status !== "pending" && task.status !== "in_progress" && task.status !== "completed") return;
+      items.push({ content: task.content, status: task.status });
+    }
+  }
+  return items;
+}
+
 /**
  * oh-my-pi (`omp --mode rpc-ui`) engine adapter aligned with Codex, Claude Code, and Pi.
  */
@@ -535,7 +563,8 @@ export class OmpRpcAdapter implements CodexAdapter {
   private updateAdvertisedCommands(commands: OmpSlashCommand[] | undefined): void {
     if (!Array.isArray(commands)) return;
     this.cachedCommands = commands
-      .filter((c): c is OmpSlashCommand => !!c && typeof c.name === "string" && c.name.trim().length > 0)
+      .filter((c): c is OmpSlashCommand => !!c && typeof c.name === "string" && c.name.trim().length > 0
+        && (c.name.trim().toLowerCase() !== "fast" || c.source === "builtin"))
       .map(c => ({
         name: c.name.trim(),
         description: c.description?.trim() || c.source || "",
@@ -1180,9 +1209,17 @@ export class OmpRpcAdapter implements CodexAdapter {
     if (this.destroyed) throw destroyedError();
     throwIfAborted(input.abortSignal);
 
-    const worker = await this.getOrStartWorker(sessionId, input.workspaceOverride, input.abortSignal);
-    if (this.destroyed || worker.closed) throw destroyedError();
+    // Check authorized owner-typed slash commands (never from Bot messages, cron, or turns with files).
+    const authored = input.files.length === 0 ? (input.authoredText ?? "").trim() : "";
+    const slashCmd = authored ? parsePiSlashCommand(authored) : undefined;
+    const fastInput = /^\/fast(?:[\s:]([\s\S]*))?$/i.exec(authored);
+    const nativeFast = fastInput !== null;
+    const worker = nativeFast
+      ? await this.ensureWorkerForExistingSession(sessionId, input.workspaceOverride, input.abortSignal)
+      : await this.getOrStartWorker(sessionId, input.workspaceOverride, input.abortSignal);
     throwIfAborted(input.abortSignal);
+    if (this.destroyed || worker?.closed) throw destroyedError();
+    if (!worker) return { sessionId, text: hostT(input.locale, "请先在当前对话发送一条消息，再使用 OMP Fast Mode。") };
     if (worker.activeTurn) {
       throw new Error("omp session already has an in-flight turn");
     }
@@ -1197,13 +1234,19 @@ export class OmpRpcAdapter implements CodexAdapter {
     if (this.destroyed || worker.closed) throw destroyedError();
     throwIfAborted(input.abortSignal);
 
-    // Check authorized owner-typed slash commands (never from Bot messages, cron, or turns with files).
-    const authored = input.files.length === 0 ? (input.authoredText ?? "").trim() : "";
-    const slashCmd = authored ? parsePiSlashCommand(authored) : undefined;
     if (slashCmd && slashCmd.name.toLowerCase() === "compact") {
       return this.runCompactTurn(worker, sessionId, input, slashCmd.args || undefined);
     }
-    const isAuthorizedOmpSlash = Boolean(slashCmd && this.isAdvertisedCommand(slashCmd.name));
+    if (nativeFast) {
+      // The global menu cache cannot prove what this bound worker exposes.
+      const { commands } = await worker.client.getAvailableCommands();
+      throwIfAborted(input.abortSignal);
+      if (this.destroyed || worker.closed) throw destroyedError();
+      if (!commands.some(command => command.name === "fast" && command.source === "builtin")) {
+        return { sessionId, text: hostT(input.locale, "当前 OMP 会话未提供 Fast Mode 命令。") };
+      }
+    }
+    const isAuthorizedOmpSlash = nativeFast || Boolean(slashCmd && this.isAdvertisedCommand(slashCmd.name));
 
     const modelAcceptsImages = Boolean(worker.state.model?.input?.includes("image"));
     const { images, extraFiles, skippedImages } = await prepareAttachments(input.files ?? [], modelAcceptsImages);
@@ -1221,7 +1264,10 @@ export class OmpRpcAdapter implements CodexAdapter {
     let promptText: string;
     if (isAuthorizedOmpSlash) {
       // Send authorized omp slash command bare so omp dispatches it instead of reading private instructions prefix.
-      promptText = authored;
+      // Use the builtin's canonical spelling and separator so an invocation
+      // cannot fall through to model input as unrecognized prose.
+      const fastArgs = fastInput?.[1]?.trim();
+      promptText = nativeFast ? fastArgs ? `/fast ${fastArgs}` : "/fast" : authored;
     } else {
       const baseText = extraFiles.length > 0
         ? `${input.text}\n\nAttached files:\n${extraFiles.map(f => `- ${f}`).join("\n")}`
@@ -1373,7 +1419,19 @@ export class OmpRpcAdapter implements CodexAdapter {
         const text = turn.commandOutputs.join("\n").trim() || summary || fallback;
         turn.resolve({ sessionId, text });
       }, error => {
-        if (finishRpc()) turn.reject(error);
+        if (!finishRpc()) return;
+        if (!(error instanceof OmpRpcCommandError) || error.command !== "compact" || !OMP_COMPACTION_NOOP.has(error.message)) {
+          turn.reject(error);
+          return;
+        }
+        const id = turn.compactionId;
+        if (id) {
+          turn.compactionId = undefined;
+          void Promise.resolve().then(() => input.onEngineEvent?.({ type: "context_compaction", id, status: "skipped", sessionId })).catch(() => {});
+        }
+        const text = hostT(input.locale, error.message === "Already compacted"
+          ? "当前会话已经压缩，没有新的内容可压缩。" : "当前会话没有足够的内容可压缩。");
+        turn.resolve({ sessionId, text });
       });
       return await completion;
     } catch (error) {
@@ -2154,6 +2212,10 @@ export class OmpRpcAdapter implements CodexAdapter {
         ...(output !== undefined ? { output } : {}),
         isError: event.isError === true,
       });
+      if (event.toolName === "todo" && event.isError !== true && !event.parentToolCallId) {
+        const todos = confirmedOmpTodo(event.result);
+        if (todos) void emit?.({ type: "plan_update", todos, sessionId: worker.sessionKey });
+      }
       return;
     }
     if (event.type === "command_output") {
@@ -2178,11 +2240,13 @@ export class OmpRpcAdapter implements CodexAdapter {
       if (turn) { turn.compactionId = undefined; turn.compactionStartedAt = undefined; }
       worker.compactionId = undefined;
       worker.compactionStartedAt = undefined;
+      const skipped = event.type === "manual_compaction_end" && !event.aborted && event.skipped === true
+        && typeof event.errorMessage === "string" && OMP_COMPACTION_NOOP.has(event.errorMessage);
       const failed = Boolean(event.aborted || (typeof event.errorMessage === "string" && event.errorMessage.trim()));
       void emit?.({
         type: "context_compaction",
         id,
-        status: failed ? "failed" : "completed",
+        status: skipped ? "skipped" : failed ? "failed" : "completed",
         ...(startedAt ? { durationMs: Math.max(0, Date.now() - startedAt) } : {}),
         sessionId: worker.sessionKey,
       });

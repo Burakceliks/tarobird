@@ -321,6 +321,9 @@ export async function handleCoreSimpleCommand(
   const fastCommand = parseCoreFastCommand(commandText);
   if (fastCommand) {
     const cfg = await loadInstanceConfig(input.stateDir);
+    // OMP manages service tier on the exact native session. The ordinary
+    // authorized slash-command path preserves its model and account checks.
+    if (cfg.engine === "omp") return false;
     const message = await handleCoreFastCommand(input.stateDir, cfg, fastCommand.action, commandLocale);
     await sendCoreCommandMarkdown(input, normalized, "/fast", message);
     return true;

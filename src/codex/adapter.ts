@@ -346,10 +346,16 @@ type UnscopedEngineStreamEvent =
       engine?: "kimi";
     }
   | {
+      /** A confirmed replacement snapshot, independent of tool-call lifecycle. */
+      type: "plan_update";
+      todos: import("../client-protocol/run-plan.js").RunPlanItem[];
+      sessionId?: string;
+    }
+  | {
       /** Explicit engine context maintenance, before or during a user turn. */
       type: "context_compaction";
       id: string;
-      status: "started" | "completed" | "failed" | "unknown";
+      status: "started" | "completed" | "failed" | "unknown" | "skipped";
       /** AGY checkpoints summarize context but do not prove history pruning. */
       checkpoint?: boolean;
       durationMs?: number;

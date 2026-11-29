@@ -1,3 +1,5 @@
+import { publicPlanPreview } from "../src/client-protocol/run-plan.js";
+import { recordRunEvent, createRunRecord, summarizeRun } from "../src/core/run-record.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -179,6 +181,135 @@ describe("Issue #83: oh-my-pi (omp) RPC engine integration", () => {
     store[key]?.socket?.destroy?.();
     delete store[key];
     while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true });
+  });
+
+  function launchScriptedOmp(dir: string, handler: (cmd: Record<string, unknown>, p: FakeOmpProcess) => boolean) {
+    return new OmpRpcAdapter({
+      launch: { command: "omp", args: [] }, workspacePath: dir, stateDir: dir, childEnv: {},
+      spawnFn: () => {
+        const p = new FakeOmpProcess((cmd, proc) => {
+          if (handler(cmd, proc)) return;
+          const data = cmd.type === "get_state" ? defaultState()
+            : cmd.type === "get_available_commands" ? { commands: [] }
+            : cmd.type === "get_entries" ? { entries: [], leafId: null }
+            : cmd.type === "negotiate_protocol" ? { protocolVersion: 2 } : {};
+          proc.send({ id: cmd.id, type: "response", command: cmd.type, success: true, data });
+        });
+        queueMicrotask(() => p.send({ type: "ready", protocolVersion: 1, supportedProtocolVersions: [1, 2] }));
+        return p as never;
+      },
+    });
+  }
+
+  it("finishes a native compact no-op without reporting a failed or completed compaction", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "omp-compact-noop-"));
+    dirs.push(dir);
+    let count = 0;
+    const events: EngineStreamEvent[] = [];
+    const adapter = launchScriptedOmp(dir, (cmd, p) => {
+      if (cmd.type !== "compact") return false;
+      const skip = count++ === 0;
+      const error = skip ? "Nothing to compact (session too small)" : "Compaction failed: no available model";
+      p.send({ type: "manual_compaction_start" });
+      p.send({ type: "manual_compaction_end", skipped: skip, aborted: false, errorMessage: error });
+      p.send({ id: cmd.id, type: "response", command: cmd.type, success: false, error });
+      return true;
+    });
+    try {
+      const input = { text: "/compact retain decisions", authoredText: "/compact retain decisions", files: [], locale: "en" as const, onEngineEvent: (e: EngineStreamEvent) => { events.push(e); } };
+      await expect(adapter.sendUserMessage("conv-compact", input)).resolves.toMatchObject({ text: expect.stringMatching(/too short|nothing to compact/i) });
+      expect(events.map(e => "status" in e ? e.status : e.type)).toEqual(["started", "skipped"]);
+      await expect(adapter.sendUserMessage("conv-compact", input)).rejects.toThrow("Compaction failed: no available model");
+      expect(events.map(e => "status" in e ? e.status : e.type)).toEqual(["started", "skipped", "started", "failed"]);
+      expect(count).toBe(2);
+    } finally { await adapter.destroy(); }
+  });
+
+  it("uses the bound worker's builtin fast command and does not start a cold session", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "omp-fast-command-"));
+    dirs.push(dir);
+    const prompts: unknown[] = [];
+    let allowFast = true;
+    let started = 0;
+    const adapter = launchScriptedOmp(dir, (cmd, p) => {
+      if (cmd.type === "get_state") started++;
+      if (cmd.type === "get_available_commands") {
+        const commands = [{ name: "fast", source: allowFast ? "builtin" : "extension" }];
+        p.send({ id: cmd.id, type: "response", command: cmd.type, success: true, data: { commands } });
+        return true;
+      }
+      if (cmd.type !== "prompt") return false;
+      prompts.push(cmd.message);
+      const fast = typeof cmd.message === "string" && cmd.message.startsWith("/fast");
+      p.send({ type: "command_output", text: fast ? "Native fast reply." : "Ready." });
+      p.send({ id: cmd.id, type: "response", command: cmd.type, success: true, data: { agentInvoked: !fast } });
+      if (!fast) p.send({ type: "prompt_result", id: cmd.id, agentInvoked: true, status: "completed", sessionSettled: true });
+      return true;
+    });
+    try {
+      const invoke = (command: string) => adapter.sendUserMessage("conv-fast", { text: command, authoredText: command, files: [], locale: "en", instructions: "Private instructions." });
+      await expect(invoke("/fast status")).resolves.toMatchObject({ text: expect.stringContaining("before using OMP Fast Mode") });
+      expect(started).toBe(0);
+      await adapter.sendUserMessage("conv-fast", { text: "Ready", files: [] });
+      await expect(invoke("/fast ultra")).resolves.toMatchObject({ text: "Native fast reply." });
+      await expect(invoke("/fast unknown")).resolves.toMatchObject({ text: "Native fast reply." });
+      await expect(invoke("/FAST status")).resolves.toMatchObject({ text: "Native fast reply." });
+      await expect(invoke("/fast:on")).resolves.toMatchObject({ text: "Native fast reply." });
+      allowFast = false;
+      await expect(invoke("/fast on")).resolves.toMatchObject({ text: expect.stringContaining("not available") });
+      expect(prompts).toEqual(["Ready", "/fast ultra", "/fast unknown", "/fast status", "/fast on"]);
+    } finally { await adapter.destroy(); }
+  });
+
+  it("projects only confirmed native todo results as replaceable, run-scoped plans", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "omp-todo-replay-"));
+    dirs.push(dir);
+    const record = createRunRecord();
+    const states: Array<string[] | undefined> = [];
+    let sequence = 0;
+    const adapter = launchScriptedOmp(dir, (cmd, p) => {
+      if (cmd.type !== "prompt") return false;
+      p.send({ id: cmd.id, type: "response", command: cmd.type, success: true, data: { agentInvoked: true } });
+      p.send({ type: "agent_start" });
+      const todo = (tasks: Array<{ content: string; status: string }>, isError = false, hasDetails = true) => {
+        const toolCallId = "todo-" + ++sequence;
+        p.send({ type: "tool_execution_start", toolName: "todo", toolCallId, args: { op: "init", items: ["Uncommitted input"] } });
+        p.send({ type: "tool_execution_end", toolName: "todo", toolCallId, isError, result: {
+          content: [{ type: "text", text: "Native todo output." }],
+          ...(hasDetails ? { details: { op: "init", storage: "session", phases: [{ name: "Tasks", tasks }] } } : {}),
+        } });
+      };
+      todo([{ content: "Alpha", status: "in_progress" }, { content: "Beta", status: "pending" }]);
+      todo([{ content: "Uncommitted", status: "completed" }], true);
+      p.send({ type: "tool_execution_end", toolName: "todo", parentToolCallId: "child-delegate", result: {
+        details: { storage: "session", phases: [{ name: "Child", tasks: [{ content: "Child plan", status: "completed" }] }] },
+      } });
+      todo([{ content: "Missing details", status: "completed" }], false, false);
+      todo([{ content: "Beta renamed", status: "completed" }, { content: "Alpha", status: "completed" }]);
+      todo([{ content: "Beta renamed", status: "completed" }, { content: "Dropped", status: "abandoned" }]);
+      todo([]);
+      p.send({ type: "command_output", text: "Done" });
+      p.send({ type: "prompt_result", id: cmd.id, agentInvoked: true, status: "completed", sessionSettled: true });
+      return true;
+    });
+    try {
+      const events: EngineStreamEvent[] = [];
+      await adapter.sendUserMessage("conv-todo", { text: "Use the todo tool", files: [], onEngineEvent(event) {
+        events.push(event);
+        recordRunEvent(record, event);
+        if (event.type === "plan_update") {
+          const preview = publicPlanPreview(record.entries, summarizeRun(record, "running"));
+          states.push(preview?.items.map(item => item.content + ":" + item.status));
+        }
+      } });
+      expect(states).toEqual([
+        ["Alpha:in_progress", "Beta:pending"],
+        ["Beta renamed:completed", "Alpha:completed"],
+        ["Beta renamed:completed"], undefined,
+      ]);
+      expect(events.filter(e => e.type === "tool_result")).toHaveLength(7);
+      expect(publicPlanPreview(record.entries, summarizeRun(record, "done"))).toBeUndefined();
+    } finally { await adapter.destroy(); }
   });
 
   it("negotiates v2, reassembles chunked frames, and ends a turn on prompt_result + session_settled (ignoring yielded:false)", async () => {
