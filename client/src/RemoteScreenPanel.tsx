@@ -10,7 +10,7 @@ import { RemoteScreenViewer, supportedScreenCodecs, type ViewerState } from "./r
 import { screenError } from "./screen-errors.js";
 import { t, useLocale, type SupportedLocale } from "./i18n.js";
 import "./remote-screen.css";
-import { SCREEN_DEFAULT_QUALITY, type ScreenQuality } from "../../src/client-protocol/screen-quality.js";
+import { SCREEN_DEFAULT_QUALITY, screenQualityProfile, type ScreenQuality } from "../../src/client-protocol/screen-quality.js";
 import { useScreenFullscreen } from "./use-screen-fullscreen.js";
 import { isMobileScreenApp, mobileScreenViewerTransport, screenViewerFlight } from "./mobile-screen-viewer-transport.js";
 import { isScreenReasonCode } from "./screen-errors.js";
@@ -59,11 +59,10 @@ function resolveScreenRoute(routeName?: "Direct" | "Tailscale" | "VPS" | "Cloudf
   return tcpRouteFromConnectionRoute(routeName === "Cloudflare" ? undefined : routeName);
 }
 
-function ScreenMetricsOverlay({ metrics, activeRoute, udpRequested, udpConnected, fallbackWidth, fallbackHeight }: {
+function ScreenMetricsOverlay({ metrics, activeRoute, showUdpStatus, fallbackWidth, fallbackHeight }: {
   metrics?: ScreenPerformanceSnapshot;
   activeRoute: ScreenRouteKind;
-  udpRequested: boolean;
-  udpConnected: boolean;
+  showUdpStatus: boolean;
   fallbackWidth?: number;
   fallbackHeight?: number;
 }) {
@@ -77,14 +76,12 @@ function ScreenMetricsOverlay({ metrics, activeRoute, udpRequested, udpConnected
   const dropped = metrics?.droppedFrames ?? 0;
   const skipped = metrics?.skippedFrames ?? 0;
   const route = metrics?.route ?? activeRoute;
-  const isUdpRequested = metrics?.udpRequested ?? udpRequested;
-  const isUdpConnected = metrics?.udpConnected ?? udpConnected;
   return <div className="screen-metrics-overlay" role="region" aria-label={t("屏幕性能数据")}>
     <div className="screen-metrics-row"><span>{t("帧率")}</span><strong>{fps} fps</strong></div>
     <div className="screen-metrics-row"><span>{t("端到端延迟")}</span><strong>{latency !== null && latency !== undefined ? `${latency} ms${p95 !== null && p95 !== undefined ? ` (p95 ${p95})` : ""}` : "—"}</strong></div>
     <div className="screen-metrics-row"><span>{t("码率与分辨率")}</span><strong>{bitrate}{w && h ? ` · ${w}×${h}` : ""}{codec ? ` · ${codec}` : ""}</strong></div>
     <div className="screen-metrics-row"><span>{t("丢帧 / 跳帧")}</span><strong>{dropped} / {skipped}</strong></div>
-    <div className="screen-metrics-row"><span>{t("当前链路")}</span><strong>{routeDisplayLabel(route, isUdpRequested, isUdpConnected)}</strong></div>
+    <div className="screen-metrics-row"><span>{t("当前链路")}</span><strong>{routeDisplayLabel(route, showUdpStatus, metrics?.udpConnected === true)}</strong></div>
   </div>;
 }
 
@@ -269,6 +266,13 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
   const activeRoute = resolveScreenRoute(connState.route?.name, hint?.connection === connection && hint.url === connState.route?.url ? hint.route : undefined);
   const udpRequested = status?.udpStatus?.enabled ?? false;
   const udpConnected = state.metrics?.udpConnected === true;
+  const tcpOnlyQuality = screenQualityProfile(quality).h264Only;
+  const udpSessionStatus = !udpRequested ? t("未开启 · 当前使用 TCP")
+    : state.state === "closed" ? t("已开启 · 尚无查看会话")
+    : tcpOnlyQuality ? t("当前画质使用 TCP")
+    : udpConnected ? t("已连通")
+    : !state.fresh ? t("已开启 · 等待画面")
+    : t("当前使用 TCP");
   useEffect(() => {
     viewer.current?.setRoute(activeRoute, { udpRequested });
   }, [activeRoute, udpRequested]);
@@ -316,7 +320,7 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
     {landscape&&<p className="screen-touch-help">{t("仅在开始控制后，点击发送才会提交文本。")}</p>}
     {status && <div>
       <div className="screen-display"><strong>{t("UDP 加速（实验性）")}</strong>
-        {status.udpStatus && <span>{!udpRequested ? t("未开启 · 当前使用 TCP") : udpConnected ? t("已连通") : t("未连通 · 已自动回退 TCP")}</span>}
+        {status.udpStatus && <span>{udpSessionStatus}</span>}
       </div>
       {status.canManage && openSettings && state.state === "closed"
         ? <button onClick={() => { setTools(false); openSettings(); }}>{t("屏幕控制设置")}</button>
@@ -341,7 +345,7 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
         onKeyUp={e=>{if(!state.controlling||e.nativeEvent.isComposing||!screenKeyCodeSchema.safeParse(e.code).success)return;e.preventDefault();viewer.current?.input({kind:"key",code:screenControllerCode(e.code,controller,modifierMode,target),down:false});}}
       />
     </div>
-    {showMetrics&&<ScreenMetricsOverlay metrics={state.metrics} activeRoute={activeRoute} udpRequested={udpRequested} udpConnected={udpConnected} fallbackWidth={state.width} fallbackHeight={state.height}/>}
+    {showMetrics&&<ScreenMetricsOverlay metrics={state.metrics} activeRoute={activeRoute} showUdpStatus={udpRequested && state.fresh && !tcpOnlyQuality} fallbackWidth={state.width} fallbackHeight={state.height}/>}
     </div>
 
   </aside>;

@@ -623,3 +623,27 @@ test("shows viewers where UDP boost is configured before connecting", async ({ p
   await expect(menu.getByText("在被控电脑的「屏幕控制设置」中更改 UDP 加速。")).toBeVisible();
   await expect(menu.getByRole("checkbox", { name: /UDP/ })).toHaveCount(0);
 });
+
+test("viewer distinguishes an enabled UDP policy from an idle or TCP-only quality session", async ({ page }) => {
+  await page.getByRole("button", { name: "断开", exact: true }).click();
+  await page.evaluate(() => {
+    (window as any).screenFixture.hostUdpStatus = {
+      enabled: true, state: "fallback_tcp", route: "tcp_vps_relay", reasonCode: "udp_transport_unavailable",
+    };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.getByRole("button", { name: "屏幕更多操作", exact: true }).click();
+  const menu = page.getByRole("region", { name: "屏幕更多操作", exact: true });
+  await expect(menu.getByText("已开启 · 尚无查看会话", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "屏幕更多操作", exact: true }).click();
+  await page.getByLabel("画面清晰度", { exact: true }).selectOption("qhd");
+  await page.getByRole("button", { name: "连接屏幕", exact: true }).click();
+  await expect(page.getByRole("button", { name: "开始控制", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "屏幕更多操作", exact: true }).click();
+  await expect(menu.getByText("当前画质使用 TCP", { exact: true })).toBeVisible();
+  await page.getByRole("checkbox", { name: "性能数据覆盖层", exact: true }).click();
+  const overlay = page.getByRole("region", { name: "屏幕性能数据", exact: true });
+  await expect(overlay).toContainText("TCP · VPS 中转");
+  await expect(overlay).not.toContainText("UDP 未连通");
+});
