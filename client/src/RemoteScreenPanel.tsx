@@ -280,10 +280,11 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
   const activeRoute = resolveScreenRoute(connState.route?.name, hint?.connection === connection && hint.url === connState.route?.url ? hint.route : undefined);
   const udpRequested = status?.udpStatus?.enabled ?? false;
   const udpConnected = state.metrics?.udpConnected === true;
-  const tcpOnlyQuality = screenQualityProfile(quality).h264Only;
+  const hdNotNegotiated = screenQualityProfile(quality).h264Only && state.rtcProgress === "not_negotiated";
   const udpSessionStatus = !udpRequested ? t("未开启 · 当前使用 TCP")
     : state.state === "closed" ? t("已开启 · 尚无查看会话")
-    : tcpOnlyQuality ? t("当前画质使用 TCP")
+    : state.rtcHdDecoderUnavailable ? t("此查看端未确认当前尺寸的高清 UDP 解码")
+    : hdNotNegotiated ? t("本次会话未协商高清 UDP")
     : udpConnected ? t("已连通")
     : udpProgressLabel(state.rtcProgress);
   useEffect(() => {

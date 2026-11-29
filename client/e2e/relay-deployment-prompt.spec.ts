@@ -19,6 +19,8 @@ test("local VPS setup copies a deployment Bot prompt with both choices and separ
   await page.getByRole("button", { name: "Copy VPS relay setup instructions" }).click();
   await expect.poll(readClipboard).toContain("TCP + experimental screen UDP");
   expect(await readClipboard()).toContain("… → Performance overlay → Active route");
+  expect(await readClipboard()).toContain("including HD UDP support for 2K and Up to 3K");
+  expect(await readClipboard()).toContain("Otherwise viewing stays on TCP");
   await page.evaluate(() => (window as any).localRelayFixture.setLocale("ja"));
   await expect(page.getByRole("button", { name: "VPS リレーの構築手順をコピー" })).toBeVisible();
   expect(await page.evaluate(() => (window as any).localRelayFixture.state.writes)).toEqual([]);

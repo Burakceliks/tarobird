@@ -1,7 +1,7 @@
 import type { ScreenJoin } from "../../src/client-protocol/remote-screen.js";
 import { screenRtcAnswerText, screenRtcDirection, screenRtcHasRoute, screenRtcModeSchema, screenRtcPrepareSchema, screenRtcAnswerSchema,
-  type ScreenRtcMode, type ScreenRtcFrame } from "../../src/client-protocol/screen-rtc.js";
-import { screenRtcCodecs, screenRtcConfiguration, screenRtcGather, screenRtcSelectedRoute } from "../../src/client-protocol/screen-rtc-browser.js";
+  SCREEN_RTC_HD_MAX_FPS, type ScreenRtcMode, type ScreenRtcFrame } from "../../src/client-protocol/screen-rtc.js";
+import { screenRtcCodecs, screenRtcConfiguration, screenRtcGather, screenRtcHdSupported, screenRtcSelectedRoute } from "../../src/client-protocol/screen-rtc-browser.js";
 import { screenQualityProfile } from "../../src/client-protocol/screen-quality.js";
 import { anySignal, timeoutSignal } from "./abort-signals.js";
 
@@ -32,16 +32,25 @@ export class ScreenRtcReceiver {
   private attempt?: Attempt;
   private statsTimer?: ReturnType<typeof setInterval>;
   private started = false;
+  private requiredSize?: { width: number; height: number };
 
   constructor(private readonly join: ScreenJoin, private readonly signaler: ScreenRtcSignaling,
     private readonly onDraw: (value: RtcDraw) => void, private readonly onReceipt: (stamp: ScreenRtcFrame) => void,
     private readonly onStats: (value: RtcStats) => void, private readonly onFallback: () => void,
     private readonly onFailure: (stage: RtcFailure) => void = () => {}) {}
 
-  start(): void {
-    if (this.started || this.life.signal.aborted) return;
+  async start(tcpSize?: { width: number; height: number }): Promise<boolean> {
+    const signal = this.life.signal, profile = screenQualityProfile(this.join.quality);
+    if (this.started || signal.aborted || (profile.h264Only && !tcpSize)) return false;
     this.started = true;
+    // The authenticated TCP picture establishes the expected physical size.
+    // Ask only about this orientation, then reject any scaled-down HD frame.
+    if (profile.h264Only && tcpSize) {
+      const { width, height } = this.requiredSize = { width: tcpSize.width, height: tcpSize.height };
+      if (!await screenRtcHdSupported("decoding", width, height, profile.bitrate, SCREEN_RTC_HD_MAX_FPS, signal) || signal.aborted) return false;
+    }
     void this.run();
+    return true;
   }
 
   receive(stamp: ScreenRtcFrame): void {
@@ -140,7 +149,11 @@ export class ScreenRtcReceiver {
     const next: VideoFrameRequestCallback = (_now, meta) => {
       if (this.attempt !== a) return;
       a.callback = video.requestVideoFrameCallback(next);
-      if (!a.route || !Number.isInteger(meta.rtpTimestamp) || !this.sizeValid(meta.width, meta.height)) return;
+      if (!a.route || !Number.isInteger(meta.rtpTimestamp)) return;
+      if (!this.sizeValid(meta.width, meta.height)) {
+        if (a.painted && this.requiredSize) void this.retire(a);
+        return;
+      }
       const timestamp = meta.rtpTimestamp!;
       a.lastPicture = { timestamp, width: meta.width, height: meta.height };
       const stamp = a.stamps.get(timestamp);
@@ -177,6 +190,7 @@ export class ScreenRtcReceiver {
   }
 
   private sizeValid(width: number, height: number) {
+    if (this.requiredSize) return width === this.requiredSize.width && height === this.requiredSize.height;
     const display = this.join.session.display, quality = screenQualityProfile(this.join.quality);
     return width > 0 && height > 0 && Math.max(width, height) <= quality.longEdge && width * height <= quality.area
       && Math.abs(width / height - display.width / display.height) <= .03;
