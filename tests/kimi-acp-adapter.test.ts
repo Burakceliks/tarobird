@@ -10,7 +10,7 @@ import type { RunEntry, RunSummary } from "../src/client-protocol/run.js";
 import { backgroundTaskBody } from "../src/core/background-task-notice.js";
 import { classifyFailure } from "../src/runtime/error-classification.js";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm as fsRm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm as fsRm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { engineTaskSnapshotSchema } from "../src/client-protocol/engine-tasks.js";
 import path from "node:path";
@@ -3865,10 +3865,19 @@ describe("KimiAcpAdapter", () => {
       },
     );
 
-    it("routes the full synthetic Kimi wire chain back to the earliest reply card", async () => {
+    it.each([0, 66])("routes the full synthetic Kimi wire chain to the earliest reply card with %s output lines", async (outputLines) => {
       const fixture = await readFile(new URL("./fixtures/kimi-main-todo-continuations.jsonl", import.meta.url), "utf8");
-      const records = fixture.trimEnd().split("\n").map(line => JSON.parse(line));
-      expect(records).toHaveLength(158);
+      const lines = fixture.trimEnd().split("\n");
+      expect(lines).toHaveLength(158);
+      if (outputLines) {
+        const firstTask = lines.findIndex(line => JSON.parse(line).type === "task.started");
+        const toolResult = (output: string) => JSON.stringify({
+          type: "context.append_loop_event", agentId: "main", event: { type: "tool.result", output },
+        });
+        const padding = toolResult("x".repeat(64 * 1024 - Buffer.byteLength(toolResult("")) - 1));
+        lines.splice(firstTask + 1, 0, ...Array<string>(outputLines).fill(padding));
+      }
+      const records = lines.map(line => JSON.parse(line));
       const primary = records[0];
       const reviews = records.filter(record => record.type === "turn.prompt" && record.origin.kind === "task");
       expect(reviews).toHaveLength(11);
@@ -3928,9 +3937,14 @@ describe("KimiAcpAdapter", () => {
 
         const wirePath = kimiWirePath(root);
         await mkdir(path.dirname(wirePath), { recursive: true });
-        await writeFile(wirePath, fixture);
+        const firstEnd = records.findIndex(record => record.type === "turn.ended") + 1;
+        await writeFile(wirePath, `${lines.slice(0, firstEnd).join("\n")}\n`);
+        let nextLine = firstEnd;
         for (const review of reviews) {
           const taskId = review.origin.taskId;
+          const end = records.findIndex(record => record.type === "turn.ended" && record.turnId === review.turnId) + 1;
+          await appendFile(wirePath, `${lines.slice(nextLine, end).join("\n")}\n`);
+          nextLine = end;
           await postKimiHook(harness, {
             hook_event_name: "TurnStarted", turn_id: String(review.turnId), origin_kind: "task",
             prompt: taskNotification(taskId),

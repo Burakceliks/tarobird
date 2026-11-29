@@ -1,5 +1,5 @@
 import { EngineTurnCancelledError } from "./adapter.js";
-import type { RunPlanItem } from "../client-protocol/run-plan.js";
+import { KimiContinuationPlanReader, parseKimiWireRecord } from "./kimi-plan-wire.js";
 import { wholeFilePatch } from "../core/recorded-diff.js";
 import { KimiHistoryError, KimiHistoryReplay, kimiHistoryRejection } from "./kimi-history.js";
 import { isLogicalSessionId as isHostLogicalSessionId } from "../runtime/logical-session.js";
@@ -347,7 +347,7 @@ type KimiBackgroundContinuationWaiter = {
 };
 
 type KimiPlanOwner = {
-  nativeTurnId: string;
+  reader: KimiContinuationPlanReader;
   onEngineEvent: NonNullable<PendingKimiTurn["onEngineEvent"]>;
   publishedPlan?: { review: number; snapshots: number };
 };
@@ -432,7 +432,6 @@ const DEFAULT_BACKGROUND_TASK_MAX_AGE_MS = 6 * 60 * 60_000;
 const DEFAULT_BACKGROUND_TASK_TOMBSTONE_TTL_MS = 6 * 60 * 60_000;
 const MAX_BACKGROUND_TASK_OUTPUT_BYTES = 64 * 1024;
 const MAX_KIMI_WIRE_TAIL_BYTES = 256 * 1024;
-const MAX_KIMI_PLAN_WIRE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_ACP_TERMINAL_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_ACP_TERMINAL_OUTPUT_BYTES = 64 * 1024 * 1024;
 const SUBAGENT_NOTIFICATION_GRACE_MS = 250;
@@ -957,7 +956,7 @@ async function listKimiSessionWirePaths(
   return wirePaths;
 }
 
-async function readKimiWireTailLines(wirePath: string, maxBytes = MAX_KIMI_WIRE_TAIL_BYTES): Promise<string[]> {
+async function readKimiWireTailLines(wirePath: string): Promise<string[]> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(wirePath, "r");
@@ -965,7 +964,7 @@ async function readKimiWireTailLines(wirePath: string, maxBytes = MAX_KIMI_WIRE_
     if (!stats.isFile() || stats.size <= 0) {
       return [];
     }
-    const bytesToRead = Math.min(stats.size, maxBytes);
+    const bytesToRead = Math.min(stats.size, MAX_KIMI_WIRE_TAIL_BYTES);
     const start = stats.size - bytesToRead;
     const buffer = Buffer.alloc(bytesToRead);
     const { bytesRead } = await handle.read(buffer, 0, bytesToRead, start);
@@ -980,94 +979,6 @@ async function readKimiWireTailLines(wirePath: string, maxBytes = MAX_KIMI_WIRE_
   } finally {
     await handle?.close().catch(() => undefined);
   }
-}
-
-function parseKimiWireRecord(line: string): Record<string, unknown> | undefined {
-  try {
-    const parsed = JSON.parse(line) as unknown;
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function kimiWireTurnId(value: unknown): string | undefined {
-  // A prompt uses a numeric ID; a loop event carries the same ID as text.
-  return typeof value === "number" || typeof value === "string" ? String(value) : undefined;
-}
-
-/** Confirm a checklist written by a main-agent review of a process descended
- * from this exact user turn. The store is session-wide; an intervening user
- * turn breaks ownership even when the process still belongs to the old turn. */
-async function readKimiContinuationPlans(
-  engineHomePath: string | undefined,
-  sessionId: string,
-  ownerTurnId: string,
-  reviewTurnId: string,
-  taskId: string,
-  allowOpenReview: boolean,
-): Promise<RunPlanItem[][]> {
-  for (const wirePath of await listKimiSessionWirePaths(engineHomePath, sessionId)) {
-    if (path.basename(path.dirname(wirePath)) !== "main") continue;
-    const ownedTurns = new Set<string>();
-    const tasks = new Set<string>();
-    const toolTurns = new Map<string, string | undefined>();
-    let activeTurn: string | undefined;
-    let target = false;
-    let snapshots: RunPlanItem[][] = [];
-    for (const line of await readKimiWireTailLines(wirePath, MAX_KIMI_PLAN_WIRE_BYTES)) {
-      if (!/"(?:turn\.prompt|turn\.ended|task\.started|tool\.call|tools\.update_store)"/.test(line)) continue;
-      const record = parseKimiWireRecord(line);
-      if (record?.agentId !== "main") continue;
-      if (record.type === "turn.prompt") {
-        const origin = record.origin as { kind?: unknown; taskId?: unknown } | undefined;
-        activeTurn = kimiWireTurnId(record.turnId);
-        let owned: boolean;
-        if (origin?.kind === "user") {
-          ownedTurns.clear();
-          tasks.clear();
-          toolTurns.clear();
-          owned = activeTurn === ownerTurnId;
-        } else {
-          owned = origin?.kind === "task" && typeof origin.taskId === "string" && tasks.has(origin.taskId);
-        }
-        if (owned && activeTurn) ownedTurns.add(activeTurn);
-        target = owned && activeTurn === reviewTurnId && origin?.taskId === taskId;
-        snapshots = [];
-      } else if (record.type === "turn.ended" && kimiWireTurnId(record.turnId) === activeTurn) {
-        if (target) return snapshots;
-      } else if (record.type === "context.append_loop_event") {
-        const event = record.event as { type?: unknown; toolCallId?: unknown; turnId?: unknown } | undefined;
-        if (event?.type !== "tool.call" || typeof event.toolCallId !== "string") continue;
-        const turnId = kimiWireTurnId(event.turnId);
-        if (!turnId) continue;
-        if (!toolTurns.has(event.toolCallId)) toolTurns.set(event.toolCallId, turnId);
-        // Conflicting call IDs cannot establish a parent.
-        else if (toolTurns.get(event.toolCallId) !== turnId) toolTurns.set(event.toolCallId, undefined);
-      } else if (record.type === "task.started") {
-        const info = record.info as { kind?: unknown; detached?: unknown; taskId?: unknown; parentToolCallId?: unknown } | undefined;
-        if (info?.kind !== "process" || info.detached !== true || typeof info.taskId !== "string"
-          || typeof info.parentToolCallId !== "string") continue;
-        // A detached start can reach the wire after its launching turn ends.
-        const parentTurn = toolTurns.get(info.parentToolCallId);
-        if (parentTurn && ownedTurns.has(parentTurn)) tasks.add(info.taskId);
-      } else if (target && record.type === "tools.update_store" && record.key === "todo") {
-        if (!Array.isArray(record.value)) continue;
-        const items = record.value.flatMap((row: unknown): RunPlanItem[] => {
-          if (!row || typeof row !== "object") return [];
-          const { title, status } = row as { title?: unknown; status?: unknown };
-          if (typeof title !== "string" || !title.trim()) return [];
-          if (status === "done") return [{ content: title, status: "completed" }];
-          return status === "in_progress" || status === "pending" ? [{ content: title, status }] : [];
-        });
-        if (items.length === record.value.length) snapshots.push(items);
-      }
-    }
-    if (allowOpenReview && target) return snapshots;
-  }
-  return [];
 }
 
 async function resolveKimiTaskOriginFromWire(
@@ -4723,7 +4634,7 @@ export class KimiAcpAdapter implements CodexAdapter {
         pending.kimiTurnId = event.turnId;
         if (event.originKind === "user") {
           worker.foregroundPlanOwner = pending.onEngineEvent
-            ? { nativeTurnId: event.turnId, onEngineEvent: pending.onEngineEvent }
+            ? { reader: new KimiContinuationPlanReader(event.turnId), onEngineEvent: pending.onEngineEvent }
             : undefined;
         }
         pending.notifyKimiTurn?.();
@@ -5240,7 +5151,9 @@ export class KimiAcpAdapter implements CodexAdapter {
       && (!activeReview || (worker.activeHookTurn?.turnId === reviewId && worker.activeHookTurn.continuationTaskId === continuation.taskId
         && !worker.activeHookTurn.terminalObserved && worker.backgroundContinuations.get(continuation.taskId) === continuation));
     if (!stillOwned()) return;
-    const snapshots = await readKimiContinuationPlans(this.engineHomePath, sessionId, owner.nativeTurnId, reviewId, continuation.taskId, activeReview);
+    const wirePaths = await listKimiSessionWirePaths(this.engineHomePath, sessionId);
+    if (!stillOwned()) return;
+    const snapshots = await owner.reader.read(wirePaths, reviewId, continuation.taskId, activeReview);
     for (const [index, todos] of snapshots.entries()) {
       if (!stillOwned()) return;
       const published = owner.publishedPlan;
