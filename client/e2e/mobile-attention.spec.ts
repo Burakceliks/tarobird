@@ -129,11 +129,17 @@ test('phone attention keeps hosts separate, includes live topics and opens the e
     await expect(home(page).locator('.mh-row')).toHaveCount(2);
     const groupRow = home(page).locator(`[data-conversation-id="${group.id}"]`);
     await expect(groupRow).toHaveAttribute('data-attention', '2'); await expect(groupRow).toContainText('审批话题：审批请求');
+    // Mockup 30 A: the chip counts every request the filter lists (sum of the rows' requests), described, not renamed.
+    const attentionChip = home(page).getByRole('button', { name: '待处理', exact: true });
+    const listed = await home(page).locator('.mh-row').evaluateAll(rows => rows.reduce((sum, row) => sum + Number(row.getAttribute('data-attention') ?? 0), 0));
+    await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed));
+    await expect(attentionChip).toHaveAccessibleDescription(`${listed} 项待你处理`);
     await groupRow.click(); await expect(page.getByRole('heading', { name: topic.title, exact: true })).toBeVisible();
     await expect(page.locator(`[data-message-id="${approvalMessage.id}"].focused-message`)).toBeInViewport();
     expect(await back(page)).toBe(true); await expect(home(page).getByRole('button', { name: '待处理', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await a.store.publishBotMessage('alpha', { id: approvalMessage.id, conversationId: topic.id, blocks: [{ type: 'text', text: '已允许此次调用' }], status: 'complete' });
     await expect(groupRow).toHaveAttribute('data-attention', '1'); await expect(groupRow).toContainText('回答话题：回答请求');
+    await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed - 1));
     // Direct fixture metadata writes do not broadcast; reconnect reads the
     // actual ready directory, just as another device's next sync would.
     await a.store.updateConversation('owner', next.id, { archived: true }); await page.reload();
