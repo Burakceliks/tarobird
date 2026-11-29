@@ -3,7 +3,7 @@ import { decodePiModel, PI_THINKING_LEVELS } from "../codex/pi-models.js";
 import { modelSettings } from "../runtime/model-settings.js";
 import { effortValueSchema } from "../client-protocol/effort.js";
 import { effortSettings } from "../runtime/effort-settings.js";
-import { modelCatalog, modelEffortChoices, readModelCatalog } from "../runtime/model-catalog.js";
+import { modelCatalog, modelEffortChoices } from "../runtime/model-catalog.js";
 import { antigravityPresetEffort } from "../codex/antigravity-models.js";
 import path from "node:path";
 import { channelProfile } from "./channel-profile.js";
@@ -1791,15 +1791,14 @@ async function handleCoreEffortCommand(
     if (!PI_THINKING_LEVELS.includes(level as typeof PI_THINKING_LEVELS[number])) {
       return hostT(locale, "omp 思考强度仅支持 {0} 或 default。", PI_THINKING_LEVELS.join(isChineseLocale(locale) ? "、" : ", "));
     }
-    const catalog = await readModelCatalog("omp", process.env, cfg.workspacePath ?? cfg.resume?.workspacePath ?? path.join(stateDir, "workspace"));
-    if (catalog.status === "ready") {
-      const levels = modelEffortChoices("omp", cfg.model ?? "", catalog.choices);
-      const modelKnown = !cfg.model || catalog.choices.some(choice => choice.id === cfg.model);
-      if (modelKnown && !levels.includes(level as EffortLevel)) {
+    if (level === "off") {
+      await updateInstanceConfig(stateDir, config => { config.effort = level; });
+    } else {
+      const before = await effortSettings(stateDir, "omp", 0);
+      if (!before.ok || !(await effortSettings(stateDir, "omp", 0, { revision: before.settings.revision, effort: level })).ok) {
         return hostT(locale, "omp 尚未确认当前模型支持这个思考档位。请重新读取模型列表，或使用 /effort default。");
       }
     }
-    await updateInstanceConfig(stateDir, config => { config.effort = level; });
     return hostT(locale, "已将 Bot 默认思考强度设为 {0}。此设置作用于此 Bot 的所有对话，并从各对话的下一轮起应用。", level);
   }
   if (cfg.engine === "claude" && level === "ultra") {

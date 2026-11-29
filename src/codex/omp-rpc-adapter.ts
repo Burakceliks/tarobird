@@ -14,7 +14,7 @@ import {
 import { ENGINE_DEFAULT_INACTIVITY_TIMEOUT_MS } from "./engine-timeouts.js";
 import type { SteeringApplication } from "../client-protocol/steering-outcome.js";
 import type { Locale } from "../runtime/locale.js";
-import { decodePiModel, PI_THINKING_LEVELS } from "./pi-models.js";
+import { decodePiModel } from "./pi-models.js";
 import { piLabelAnswer, piQuestionSelection, piQuestionText } from "./pi-question-identity.js";
 import { parsePiSlashCommand } from "./pi-rpc-protocol.js";
 import { piQuestionWithDetail, piSkippedImagesNotice, type PiSkippedImageReason } from "./pi-turn-mapper.js";
@@ -35,7 +35,7 @@ import type {
   OmpBtwRecord, OmpExtensionUiRequest, OmpGoalModeState, OmpGoalRecord, OmpGoalUpdatedFrame,
   OmpHostToolCallFrame, OmpHostToolCancelFrame, OmpPromptResultFrame, OmpSessionEntry,
   OmpSessionEvent, OmpSessionState, OmpSlashCommand, OmpSubagentEventFrame,
-  OmpSubagentLifecycleFrame, OmpSubagentProgressFrame, OmpSubagentSummary,
+  OmpSubagentLifecycleFrame, OmpSubagentProgressFrame, OmpSubagentSummary, OmpThinkingSelector,
 } from "./omp-rpc-protocol.js";
 import type { PiImageContent } from "./pi-rpc-protocol.js";
 import type { RunScope } from "../client-protocol/run.js";
@@ -132,7 +132,7 @@ interface OmpWorker {
   bridgeHostToolsKey?: string;
   state: OmpSessionState;
   initialModel?: { provider: string; modelId: string };
-  initialThinkingLevel?: string;
+  initialThinkingLevel?: OmpThinkingSelector;
   appliedModelOverride: boolean;
   appliedEffortOverride: boolean;
   queue: { steering: string[]; followUp: string[] };
@@ -156,6 +156,10 @@ interface OmpWorker {
 const DEFAULT_CANCEL_GRACE_MS = 5_000;
 const DEFAULT_IDLE_WORKER_TTL_MS = 15 * 60_000;
 const DEFAULT_IDLE_SWEEP_INTERVAL_MS = 60_000;
+function ompThinkingSelector(state: OmpSessionState): OmpThinkingSelector {
+  return state.configuredThinkingLevel ?? state.thinkingLevel ?? "inherit";
+}
+
 const OMP_EMPTY_HISTORY_HEAD = "omp:empty";
 const EDITOR_PREFILL_LIMIT = 16_000;
 const SESSION_GRANT_LIMIT = 128;
@@ -770,9 +774,7 @@ export class OmpRpcAdapter implements CodexAdapter {
         if (worker.state.model?.provider && worker.state.model?.id) {
           worker.initialModel = { provider: worker.state.model.provider, modelId: worker.state.model.id };
         }
-        if (typeof worker.state.thinkingLevel === "string" && worker.state.thinkingLevel) {
-          worker.initialThinkingLevel = worker.state.thinkingLevel;
-        }
+        worker.initialThinkingLevel = ompThinkingSelector(worker.state);
         if (worker.state.goal !== undefined) {
           worker.lastGoal = unwrapOmpGoal(worker.state.goal).record;
         }
@@ -971,43 +973,41 @@ export class OmpRpcAdapter implements CodexAdapter {
 
   private async syncConfigToWorker(worker: OmpWorker, runtime: { model?: string; effort?: EffortLevel }): Promise<void> {
     const { model, effort } = runtime;
-    if (effort) {
-      const errMsg = getEngineEffortValidationError("omp", effort, model);
-      if (errMsg) throw unsupportedEngineEffortError("omp", effort, model);
+    if (effort && getEngineEffortValidationError("omp", effort, model)) {
+      throw unsupportedEngineEffortError("omp", effort, model);
     }
 
+    if (effort || worker.appliedEffortOverride) worker.state = await worker.client.getState();
+    let setEffortWithModel = false;
     if (model) {
       const decoded = decodePiModel(model);
       if (!decoded) {
         throw new Error(`Invalid model selection: ${model} is not available in omp.`);
       }
       if (worker.state.model?.provider !== decoded.provider || worker.state.model?.id !== decoded.modelId) {
-        worker.state.model = await worker.client.setModel(decoded.provider, decoded.modelId, effort);
+        await worker.client.setModel(decoded.provider, decoded.modelId, effort);
+        worker.appliedModelOverride = true;
+        setEffortWithModel = Boolean(effort);
+        if (setEffortWithModel) worker.appliedEffortOverride = true;
+        worker.state = await worker.client.getState();
       }
       worker.appliedModelOverride = true;
     } else if (worker.appliedModelOverride) {
       if (worker.initialModel && (worker.state.model?.provider !== worker.initialModel.provider || worker.state.model?.id !== worker.initialModel.modelId)) {
-        worker.state.model = await worker.client.setModel(worker.initialModel.provider, worker.initialModel.modelId);
+        await worker.client.setModel(worker.initialModel.provider, worker.initialModel.modelId);
+        worker.state = await worker.client.getState();
       }
       worker.appliedModelOverride = false;
     }
 
-    if (effort) {
-      if (!(PI_THINKING_LEVELS as readonly string[]).includes(effort)) {
-        throw unsupportedEngineEffortError("omp", effort, model);
-      }
-      if (worker.state.thinkingLevel !== effort) {
-        await worker.client.setThinkingLevel(effort);
-        worker.state.thinkingLevel = effort as OmpSessionState["thinkingLevel"];
-      }
-      worker.appliedEffortOverride = true;
-    } else if (worker.appliedEffortOverride) {
-      if (worker.initialThinkingLevel && worker.state.thinkingLevel !== worker.initialThinkingLevel) {
-        await worker.client.setThinkingLevel(worker.initialThinkingLevel);
-        worker.state.thinkingLevel = worker.initialThinkingLevel as OmpSessionState["thinkingLevel"];
-      }
-      worker.appliedEffortOverride = false;
+    const target = effort ?? (worker.appliedEffortOverride ? worker.initialThinkingLevel : undefined);
+    if (target && !setEffortWithModel && ompThinkingSelector(worker.state) !== target) {
+      await worker.client.setThinkingLevel(target);
+      if (effort) worker.appliedEffortOverride = true;
+      // An acknowledgement alone cannot distinguish the requested effort from native normalization.
+      worker.state = await worker.client.getState();
     }
+    worker.appliedEffortOverride = Boolean(effort);
   }
 
   private async syncHostTools(worker: OmpWorker, sessionId: string, tools: AppPlatformTools | undefined): Promise<{ registered: boolean; toolNames: string[] }> {

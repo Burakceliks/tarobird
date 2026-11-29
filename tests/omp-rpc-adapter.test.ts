@@ -97,6 +97,80 @@ function defaultState() {
   };
 }
 
+it("applies OMP effort across live and new sessions and keeps the native selected and effective values distinct", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "omp-effort-rpc-"));
+  const configPath = path.join(dir, "config.json");
+  const persist = (effort?: string) => writeFile(configPath, JSON.stringify({ engine: "omp", effort }));
+  const sessions: Array<{ writes: string[]; prompts: Array<{ selected?: string; effective?: string }> }> = [];
+  const adapter = new OmpRpcAdapter({
+    launch: { command: "omp", args: [] },
+    workspacePath: dir,
+    stateDir: dir,
+    configPath,
+    childEnv: {},
+    spawnFn: () => {
+      const trace = { writes: [] as string[], prompts: [] as Array<{ selected?: string; effective?: string }> };
+      sessions.push(trace);
+      const hasCeiling = sessions.length === 1;
+      let selected: string | undefined = hasCeiling ? "auto" : undefined;
+      let effective: string | undefined = selected ? "high" : undefined;
+      const proc = new FakeOmpProcess((cmd, p) => {
+        const reply = (data?: object) => p.send({ id: cmd.id, type: "response", command: cmd.type, success: true, data });
+        if (cmd.type === "get_state") {
+          reply({ ...defaultState(), configuredThinkingLevel: selected, thinkingLevel: effective, sessionFile: undefined });
+        } else if (cmd.type === "set_thinking_level") {
+          const level = String(cmd.level);
+          trace.writes.push(level);
+          // Simulate a native session ceiling: success can still resolve max to xhigh.
+          if (level === "inherit") effective = undefined;
+          else if (level === "max" && hasCeiling) effective = "xhigh";
+          else if (level === "auto") effective = "high";
+          else effective = level;
+          selected = level === "auto" ? "auto" : effective;
+          reply();
+        } else if (cmd.type === "get_entries") {
+          reply({ entries: [], leafId: null });
+        } else if (cmd.type === "prompt") {
+          trace.prompts.push({ selected, effective });
+          reply();
+          p.send({ type: "prompt_result", id: cmd.id, agentInvoked: false, status: "completed", sessionSettled: true });
+        } else {
+          reply({});
+        }
+      });
+      queueMicrotask(() => proc.send({ type: "ready", protocolVersion: 1 }));
+      return proc as never;
+    },
+  });
+  const turn = async (session: string) => adapter.sendUserMessage(session, { text: "Synthetic turn", files: [] });
+  try {
+    await persist();
+    await turn("existing");
+    await persist("high");
+    await turn("existing");
+    expect.soft(sessions[0]?.prompts).toEqual([{ selected: "auto", effective: "high" }, { selected: "high", effective: "high" }]);
+    await persist("max");
+    await turn("existing");
+    await turn("new");
+    expect(sessions.map(session => session.prompts.at(-1))).toEqual([
+      { selected: "xhigh", effective: "xhigh" }, { selected: "max", effective: "max" },
+    ]);
+    await persist("xhigh");
+    await turn("existing");
+    expect.soft(sessions[0]?.writes).toEqual(["high", "max"]);
+    await persist();
+    await turn("existing");
+    await turn("new");
+    expect(sessions.map(session => session.prompts.at(-1))).toEqual([
+      { selected: "auto", effective: "high" }, { selected: undefined, effective: undefined },
+    ]);
+    expect(sessions[1]?.writes).toEqual(["max", "inherit"]);
+  } finally {
+    await adapter.destroy();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 describe("Issue #83: oh-my-pi (omp) RPC engine integration", () => {
   const dirs: string[] = [];
   afterEach(async () => {
