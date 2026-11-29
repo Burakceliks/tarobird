@@ -271,7 +271,9 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
   const activeRoute = resolveScreenRoute(connState.route?.name, hint?.connection === connection && hint.url === connState.route?.url ? hint.route : undefined);
   const udpRequested = status?.udpStatus?.enabled ?? false;
   const udpConnected = state.metrics?.udpConnected === true;
-  const hdNotNegotiated = udpRequested && screenQualityProfile(quality).h264Only && state.state !== "closed" && viewer.current?.join.rtc !== true;
+  const activeJoin = viewer.current?.join;
+  const hdNotNegotiated = udpRequested && state.state !== "closed" && !!activeJoin
+    && screenQualityProfile(activeJoin.quality).h264Only && activeJoin.rtc !== true;
   useEffect(() => {
     viewer.current?.setRoute(activeRoute, { udpRequested });
   }, [activeRoute, udpRequested]);
