@@ -371,7 +371,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
   const visibleList = () => document.querySelector<HTMLElement>(".host-workspace:not([hidden]) .host-directory");
   const listRow = (list: HTMLElement, hostId: string, conversationId: string) => {
     const id = CSS.escape(conversationId);
-    return list.querySelector<HTMLElement>(`[data-host-id="${CSS.escape(hostId)}"] [data-conversation-id="${id}"]`) ?? list.querySelector<HTMLElement>(`[data-conversation-id="${id}"]`);
+    return list.querySelector<HTMLElement>(`[data-host-id="${CSS.escape(hostId)}"] [data-conversation-id="${id}"]`);
   };
   const rememberListRow = (hostId: string, conversationId: string) => {
     const list = visibleList(), row = list && listRow(list, hostId, conversationId);
@@ -381,16 +381,28 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
     const anchor = listAnchor.current;
     if (!anchor || anchor.hostId !== activeId) return;
     // The new list can still settle for a frame or two after it is shown; re-placing the row is idempotent.
-    let frame = 0;
+    let attempts = 0;
+    let frame: number | undefined;
     const place = () => {
+      if (listAnchor.current !== anchor || activeRef.current !== anchor.hostId) return;
       const list = visibleList(), row = list && listRow(list, anchor.hostId, anchor.conversationId);
       if (list && row) list.scrollTop += row.getBoundingClientRect().top - anchor.top;
-      if (performance.now() < anchor.until && frame < 3) { frame++; requestAnimationFrame(place); } else if (listAnchor.current === anchor) listAnchor.current = undefined;
+      if (performance.now() < anchor.until && attempts < 3) {
+        attempts++;
+        frame = requestAnimationFrame(place);
+      } else {
+        listAnchor.current = undefined;
+      }
     };
     place();
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (listAnchor.current === anchor) listAnchor.current = undefined;
+    };
   }, [activeId]);
   const command = (id: string, value: Omit<HostCommand, "serial">) => {
     if (id !== activeRef.current && value.kind === "select" && value.conversationId) rememberListRow(id, value.conversationId);
+    else listAnchor.current = undefined;
     selectHost(id);
     if (inboxFilter && value.kind === "select" && value.conversationId !== undefined) {
       const conversationId = value.conversationId;

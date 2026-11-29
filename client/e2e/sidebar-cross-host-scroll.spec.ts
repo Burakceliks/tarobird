@@ -33,6 +33,7 @@ test("opening a chat on another Host keeps its row where it was in the shared li
   const root = await mkdtemp(path.join(os.tmpdir(), "sidebar-cross-host-scroll-"));
   const a = await HubServer.start({ stateDir: path.join(root, "a"), clientDir: path.resolve("dist") });
   const b = await HubServer.start({ stateDir: path.join(root, "b"), origins: [a.url] });
+  const c = await HubServer.start({ stateDir: path.join(root, "c"), origins: [a.url] });
   try {
     await a.store.db.run("INSERT INTO bots(id,name,secret_hash,online) VALUES('alpha','Alpha Bot','fixture',1)");
     await b.store.db.run("INSERT INTO bots(id,name,secret_hash,online) VALUES('gamma','Gamma Bot','fixture',1)");
@@ -41,6 +42,7 @@ test("opening a chat on another Host keeps its row where it was in the shared li
     for (let i = 0; i < 15; i++) chats.push({ hub: b, bot: "gamma", id: (await b.store.createConversation("owner", ["gamma"], `对话 B${i + 1}`, `b${i}`)).id });
     await pair(page, a, "macmini");
     await pair(page, b, "studio-b", true);
+    await pair(page, c, "studio-c", true);
     // Replies interleave the two Hosts in the shared 按对话 list.
     for (let i = 0; i < 15; i++) for (const chat of [chats[i]!, chats[i + 15]!]) await chat.hub.store.publishBotMessage(chat.bot, { conversationId: chat.id, blocks: [{ type: "text", text: `回复 ${i}` }] });
     await workspace(page).getByRole("button", { name: "按对话", exact: true }).click();
@@ -63,10 +65,36 @@ test("opening a chat on another Host keeps its row where it was in the shared li
     await expect.poll(async () => Math.abs(await rowTop() - target.top)).toBeLessThanOrEqual(2);
     await page.waitForTimeout(500);
     expect(Math.abs(await rowTop() - target.top)).toBeLessThanOrEqual(2);
+    // Before the next animation frame, switch from a cross-Host row to a third
+    // Host via the footer. Its separate scroll position belongs to that Host.
+    const result = await page.evaluate(async id => {
+      const visible = () => document.querySelector<HTMLElement>(".host-workspace:not([hidden])")!;
+      const settle = () => new Promise<void>(queueMicrotask);
+      const row = visible().querySelector<HTMLButtonElement>(`.host-directory [data-conversation-id="${id}"]`)!;
+      const destination = row.closest<HTMLElement>("[data-host-id]")!.dataset.hostId;
+      row.click();
+      await settle();
+      if (visible().dataset.activeHost !== destination) throw new Error("The cross-Host row did not switch Hosts");
+      visible().querySelector<HTMLButtonElement>(".sidebar-footer .workspace-trigger")!.click();
+      await settle();
+      const third = [...visible().querySelectorAll<HTMLButtonElement>(".workspace-host-option")].find(option => option.textContent?.includes("studio-c"))!;
+      third.click();
+      await settle();
+      if (!visible().querySelector(".workspace-trigger")?.textContent?.includes("studio-c")) throw new Error("The footer did not switch to the third Host");
+      const directory = visible().querySelector<HTMLElement>(".host-directory")!;
+      directory.scrollTop = 35;
+      const before = directory.scrollTop;
+      for (let i = 0; i < 5; i++) await new Promise<number>(resolve => requestAnimationFrame(resolve));
+      return { before, after: directory.scrollTop };
+    }, chats[0]!.id);
+    expect(result.before).toBe(35);
+    expect(result.after).toBe(result.before);
+
   } finally {
     await page.close();
     await a.close();
     await b.close();
+    await c.close();
     await rm(root, { recursive: true, force: true });
   }
 });
