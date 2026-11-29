@@ -1,4 +1,5 @@
 import { Bot, Check, MessagesSquare, PanelsTopLeft } from "lucide-react";
+import { createContext, useContext } from "react";
 import { t } from "./i18n.js";
 import type { SidebarLayout } from "./storage.js";
 import type { InboxFilter } from "./conversation-unread.js";
@@ -12,10 +13,15 @@ export function SidebarLayoutSwitch({ value, change, adhd }: { value: SidebarLay
   </div>;
 }
 
-/** 全部 / 未读 / 待处理. 待处理 lists conversations where a Bot waits for the owner to answer a question. */
+/** 本主机 for the multi-Host sidebar, provided by the Host shell. */
+export const CurrentHostFilterContext = createContext<{ on: boolean; hostName: string; show: () => void } | undefined>(undefined);
+
+/** 全部 / 未读 / 待处理. 待处理 lists conversations where a Bot waits for the owner to answer a question.
+ * With several Hosts, 本主机 is a fourth choice: every chat of the current Host. */
 export function SidebarUnreadFilter({ filter, unreadCount, pendingCount, change }: { filter?: InboxFilter; unreadCount: number; pendingCount: number; change: (filter: InboxFilter | undefined) => void }) {
-  return <div className="sidebar-unread-filter" role="group" aria-label={t("筛选会话")}>
-    <button type="button" className="sidebar-filter-chip" aria-pressed={!filter} onClick={() => change(undefined)}>{t("全部")}</button>
+  const currentHost = useContext(CurrentHostFilterContext);
+  return <div className={`sidebar-unread-filter${currentHost ? " has-host-scope" : ""}`} role="group" aria-label={t("筛选会话")}>
+    <button type="button" className="sidebar-filter-chip" aria-pressed={!filter && !currentHost?.on} onClick={() => change(undefined)}>{t("全部")}</button>
     <button type="button" className="sidebar-filter-chip" aria-pressed={filter === "unread"} onClick={() => change("unread")}>
       <span>{t("未读")}</span>
       {unreadCount > 0 && <>
@@ -30,6 +36,7 @@ export function SidebarUnreadFilter({ filter, unreadCount, pendingCount, change 
         <span className="screen-reader-only">{t("{0} 个问题等你回答", pendingCount)}</span>
       </>}
     </button>
+    {currentHost && <button type="button" className="sidebar-filter-chip" aria-pressed={currentHost.on} title={t("只看当前主机 {0} 的对话", currentHost.hostName)} onClick={currentHost.show}>{t("本主机")}</button>}
   </div>;
 }
 

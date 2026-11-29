@@ -1429,6 +1429,8 @@
   "查找会话或 Bot": "Find chats or bots",
   "清除搜索": "Clear search",
   "筛选会话": "Filter chats",
+  "本主机": "This host",
+  "只看当前主机 {0} 的对话": "Only chats on the current host, {0}",
   "未读": "Unread",
   "仅当前主机：{0}": "Current host only: {0}",
   "未选择主机": "No host selected",
