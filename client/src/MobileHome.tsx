@@ -251,8 +251,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
   const activeHost = hosts.find((host) => host.id === activeHostId);
   const needle = query.trim().toLocaleLowerCase();
   const totalUnread = rows.reduce((sum, row) => sum + row.unread, 0);
-  // Same rows the 待处理 filter lists: answers, approvals and Host confirmations waiting for the owner.
-  const totalAttention = rows.reduce((sum, row) => sum + row.attention.length, 0);
+  const totalAttention = scopedRows.reduce((sum, row) => sum + row.attention.length, 0);
   const scoped = tab === 'messages' && !!botScope;
   const title = scoped ? scopeBot ? t('{0} 的对话', scopeBot.name) : t('Bot 已不可用')
     : tab === 'messages' ? t('消息') : tab === 'bots' ? t('Bot') : t('我的');

@@ -1,5 +1,5 @@
 import { preparePairing } from "./fixtures/pairing-invite.js";
-import { showDisconnectedBots } from "./fixtures/mobile.js";
+import { setListOption, showDisconnectedBots } from "./fixtures/mobile.js";
 import { test, expect, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -134,6 +134,24 @@ test('phone attention keeps hosts separate, includes live topics and opens the e
     const listed = await home(page).locator('.mh-row').evaluateAll(rows => rows.reduce((sum, row) => sum + Number(row.getAttribute('data-attention') ?? 0), 0));
     await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed));
     await expect(attentionChip).toHaveAccessibleDescription(`${listed} 项待你处理`);
+    // The disconnected Bot's direct request is hidden from this inbox; the live group requests remain.
+    const unreadBadge = home(page).getByRole('button', { name: '未读', exact: true }).locator('.sidebar-unread-total');
+    const globalUnread = await unreadBadge.textContent();
+    await setListOption(page, '显示未连接 Bot', false);
+    await expect(home(page).locator('.mh-row')).toHaveCount(1);
+    await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed - 1));
+    await expect(attentionChip).toHaveAccessibleDescription(`${listed - 1} 项待你处理`);
+    await expect(unreadBadge).toHaveText(globalUnread!);
+    await setListOption(page, '显示未连接 Bot', true);
+    await expect(home(page).locator('.mh-row')).toHaveCount(2);
+    await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed));
+    await home(page).getByRole('button', { name: '搜索会话或 Bot', exact: true }).click();
+    await home(page).getByRole('searchbox').fill('同名对话');
+    await expect(home(page).locator('.mh-row')).toHaveCount(1);
+    await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed));
+    await expect(unreadBadge).toHaveText(globalUnread!);
+    await home(page).getByRole('button', { name: '关闭搜索', exact: true }).click();
+    await expect(attentionChip.locator('.sidebar-pending-total')).toHaveText(String(listed));
     await groupRow.click(); await expect(page.getByRole('heading', { name: topic.title, exact: true })).toBeVisible();
     await expect(page.locator(`[data-message-id="${approvalMessage.id}"].focused-message`)).toBeInViewport();
     expect(await back(page)).toBe(true); await expect(home(page).getByRole('button', { name: '待处理', exact: true })).toHaveAttribute('aria-pressed', 'true');

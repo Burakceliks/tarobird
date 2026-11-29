@@ -779,6 +779,7 @@
   "成功": "Success",
   "错误": "Error",
   "待处理": "Pending",
+  "{0} 项待你处理": "{0} items waiting for you",
   "消息通道": "Message channel",
   "全部通道": "All channels",
   "会话标识": "Conversation identifier",
@@ -7315,6 +7316,5 @@
   "上次采样于 {0}（{1}）": "Last sampled at {0} ({1})",
   "旧读数": "Previous reading",
   "右侧面板": "Side panels",
-  "保存或放弃下方的修改后，可以一键开通。": "Save or discard the changes below to turn this on.",
-  "{0} 项待你处理": "{0} items waiting for you"
+  "保存或放弃下方的修改后，可以一键开通。": "Save or discard the changes below to turn this on."
 }
