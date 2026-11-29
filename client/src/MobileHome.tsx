@@ -255,6 +255,11 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
   const scoped = tab === 'messages' && !!botScope;
   const title = scoped ? scopeBot ? t('{0} 的对话', scopeBot.name) : t('Bot 已不可用')
     : tab === 'messages' ? t('消息') : tab === 'bots' ? t('Bot') : t('我的');
+  // Closing the notice lasts for this outage of this Host; reconnecting (or the kind of outage changing) shows it again.
+  const noticeHost = scopeHost ?? activeHost, episode = offlineEpisode(noticeHost);
+  const [dismissedEpisode, setDismissedEpisode] = useState<string>();
+  const noticeHidden = !!episode && dismissedEpisode === episode;
+  useEffect(() => { if (!episode && dismissedEpisode) setDismissedEpisode(undefined); }, [episode, dismissedEpisode]);
   const pane: PaneProps = { ...props, rows: scopedRows, hiddenConversations: scopedRows.length < scopedAllRows.length, activeHost, needle, query, filter, locale, botScope, browseBot, botCounts, openActions };
 
   const header = (<>
@@ -264,6 +269,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
           {scoped && <button type="button" className="mh-icon-button" aria-label={t('显示全部 Bot 的对话')} onClick={() => setScope(undefined)}><ArrowLeft size={22}/></button>}
           <div className="mh-heading">
             <h1 className="mh-title" title={title}>{title}</h1>
+            {noticeHidden && tab !== 'me' && noticeHost && <button type="button" className="mh-offline-dot" aria-label={t('「{0}」未连接，显示连接提示', noticeHost.name)} title={t('「{0}」未连接，显示连接提示', noticeHost.name)} onClick={() => setDismissedEpisode(undefined)}><i aria-hidden="true"/></button>}
             {scoped && hosts.length > 1 && scopeHost && <span className="mh-scope-host">{scopeHost.name}</span>}
           </div>
           {tab !== 'me' && <button ref={searchTrigger} type="button" className="mh-icon-button" aria-label={searching ? t('关闭搜索') : t('搜索会话或 Bot')} aria-expanded={searching} onClick={() => {
@@ -284,7 +290,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
         /></div>}
       </header>
       {props.notice}
-      {tab !== 'me' && <HomeConnectionNotice host={scopeHost ?? activeHost} manage={() => props.open('hosts')}/>}
+      {tab !== 'me' && !noticeHidden && <HomeConnectionNotice host={noticeHost} manage={() => props.open('hosts')} dismiss={() => setDismissedEpisode(episode)}/>}
   </>);
   return (
     <ListAvatarSize.Provider value={mobileListAvatarSizes[props.density ?? 'standard']}><div className="mobile-home" data-tab={tab} data-bulk={bulk?.active || undefined}>
@@ -301,17 +307,27 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps) {
 }, (previous, next) => previous.visible === false && next.visible === false);
 
 /** The desktop connection pill is hidden on phones. Keep recovery visible even
- * when filtering disconnected Bots leaves a nonempty list of groups. */
-function HomeConnectionNotice({ host, manage }: { host?: MobileHost; manage: () => void }) {
+ * when filtering disconnected Bots leaves a nonempty list of groups.
+ * One line (owner, 2026-11-29): the title, retry and close; tapping the line shows why. */
+function offlineEpisode(host?: MobileHost): string | undefined {
+  if (!host || host.viewingHistory || host.connection.state.status === 'online') return undefined;
+  return `${host.id}\u0000${host.connection.isReadOnly || host.connection.isClosed ? 'blocked' : 'retrying'}`;
+}
+function HomeConnectionNotice({ host, manage, dismiss }: { host?: MobileHost; manage: () => void; dismiss: () => void }) {
   useLocale();
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
   if (!host || host.viewingHistory || host.connection.state.status === 'online') return null;
   const connection = host.connection, blocked = connection.isReadOnly || connection.isClosed;
   const diagnosisMessage = routeDiagnosisMessage(connection.state.routeDiagnosis, host.name);
   const reason = !blocked ? diagnosisMessage ?? (connection.state.error && connection.state.error !== t('暂时无法连接「{0}」，正在自动重试。', host.name) ? connection.state.error : undefined) : undefined;
-  return <section className="mh-connection-notice" role="status" aria-label={t('主机连接状态')}>
-    <WifiOff size={17} aria-hidden="true"/>
-    <div><strong>{blocked ? t('未连接到「{0}」', host.name) : t('正在连接「{0}」', host.name)}</strong><p>{blocked ? t('连接暂不可用，已缓存的记录仍保留。') : retainsOfflineNavigation(connection) ? t('正在自动重连，断线 5 分钟内保留对话列表。') : t('正在自动重连，对话记录仍保留。')}</p>{reason && <p className="mh-connection-reason">{reason}</p>}</div>
-    {blocked ? <button type="button" onClick={manage}>{t('主机管理')}</button> : <button type="button" aria-label={t('重试连接')} disabled={connection.state.status === 'connecting'} onClick={() => connection.resume(true)}><RefreshCw size={15} aria-hidden="true"/>{t('重试')}</button>}
+  return <section className={`mh-connection-notice${open ? ' is-open' : ''}`} role="status" aria-label={t('主机连接状态')}>
+    <button type="button" className="mh-connection-summary" aria-expanded={open} aria-controls={detailId} title={open ? t('收起连接详情') : t('查看连接详情')} onClick={() => setOpen(value => !value)}>
+      <WifiOff size={17} aria-hidden="true"/><strong>{blocked ? t('未连接到「{0}」', host.name) : t('正在连接「{0}」…', host.name)}</strong>
+    </button>
+    {blocked ? <button type="button" className="mh-connection-action" onClick={manage}>{t('主机管理')}</button> : <button type="button" className="mh-connection-action" aria-label={t('重试连接')} disabled={connection.state.status === 'connecting'} onClick={() => connection.resume(true)}><RefreshCw size={15} aria-hidden="true"/>{t('重试')}</button>}
+    <button type="button" className="mh-connection-close" aria-label={t('关闭连接提示')} title={t('关闭连接提示')} onClick={dismiss}><CloseIcon size={16}/></button>
+    <div id={detailId} className="mh-connection-detail" hidden={!open}><p>{blocked ? t('连接暂不可用，已缓存的记录仍保留。') : retainsOfflineNavigation(connection) ? t('正在自动重连，断线 5 分钟内保留对话列表。') : t('正在自动重连，对话记录仍保留。')}</p>{reason && <p className="mh-connection-reason">{reason}</p>}</div>
   </section>;
 }
 
