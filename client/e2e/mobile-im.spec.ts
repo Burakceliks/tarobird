@@ -539,3 +539,65 @@ test('phone unread counts sit on the avatar corner while the spoken count stays 
     expect(corner.ring).not.toBe('none');
   } finally { await page.close(); await hub.close(); await rm(root,{recursive:true,force:true}); }
 });
+
+test('a phone keeps a dismissed notice with its Host until that Host reconnects', async ({page}) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'phone-host-notice-'));
+  const a = await HubServer.start({stateDir:path.join(root, 'a'), clientDir:path.resolve('dist')});
+  const b = await HubServer.start({stateDir:path.join(root, 'b'), origins:[a.url]});
+  let offline = false;
+  const sockets = new Set<import('@playwright/test').WebSocketRoute>();
+  const ui = home(page), nav = ui.getByRole('navigation', {name:'主导航'});
+  const notice = ui.getByRole('status', {name:'主机连接状态', exact:true});
+  const dot = ui.getByRole('button', {name:'「笔记本」未连接，显示连接提示', exact:true});
+  const scopeB = async () => {
+    await nav.getByRole('button', {name:'Bot', exact:true}).click();
+    await ui.getByRole('button', {name:'查看 笔记本助手 的全部对话', exact:true}).click();
+    await expect(ui.locator('.mh-scope-host')).toHaveText('笔记本');
+  };
+  const dropB = async () => {
+    offline = true;
+    for (const socket of [...sockets]) await socket.close({code:1012, reason:'fixture link down'});
+  };
+  try {
+    await b.store.db.run("INSERT INTO bots(id,name,secret_hash,online) VALUES('beta','笔记本助手','fixture',1)");
+    await b.store.createConversation('owner', ['beta'], '笔记本对话', 'chat');
+    await page.route(b.url + '/health', route => offline ? route.abort('internetdisconnected') : route.continue());
+    await page.routeWebSocket('**/ws', socket => {
+      if (new URL(socket.url()).port !== new URL(b.url).port) { socket.connectToServer(); return; }
+      if (offline) { void socket.close({code:1012}); return; }
+      sockets.add(socket);
+      const server = socket.connectToServer();
+      socket.onClose(() => { sockets.delete(socket); server.close(); });
+    });
+    await page.setViewportSize({width:320,height:700});
+    await page.goto(a.url); await pair(page, a, '台式机');
+    await nav.getByRole('button', {name:'我的', exact:true}).click();
+    await ui.getByRole('button', {name:'设备与网络', exact:true}).click();
+    await page.getByRole('dialog', {name:'设备与网络', exact:true}).getByRole('button', {name:/^此设备连接另一台主机/}).click();
+    await pair(page, b, '笔记本');
+    await nav.getByRole('button', {name:'我的', exact:true}).click();
+    await ui.getByRole('button', {name:/台式机 已连接/}).click();
+    await scopeB();
+    await dropB();
+    await notice.getByRole('button', {name:'关闭连接提示'}).click();
+    await expect(dot).toBeVisible();
+    await ui.getByRole('button', {name:'显示全部 Bot 的对话'}).click();
+    await expect(notice).toHaveCount(0);
+    await scopeB();
+    await expect(dot).toBeVisible();
+    await ui.getByRole('button', {name:'显示全部 Bot 的对话'}).click();
+    await nav.getByRole('button', {name:'我的', exact:true}).click();
+    await ui.getByRole('button', {name:/^笔记本 /}).click();
+    await nav.getByRole('button', {name:/^消息/}).click();
+    await expect(dot).toBeVisible();
+    await nav.getByRole('button', {name:'我的', exact:true}).click();
+    await ui.getByRole('button', {name:/台式机 已连接/}).click();
+    offline = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(ui.getByRole('button', {name:/笔记本 已连接/})).toBeVisible();
+    await dropB();
+    await scopeB();
+    await expect(notice.getByRole('button', {name:'关闭连接提示'})).toBeVisible();
+    await expect(dot).toHaveCount(0);
+  } finally { await page.close(); await b.close(); await a.close(); await rm(root,{recursive:true,force:true}); }
+});
