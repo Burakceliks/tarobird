@@ -178,7 +178,7 @@ Agent Bus 流程仍在同一台主机内运行；跨主机协作通过 Bot 直�
 - **按模型看额度。** 设置里每个引擎一行，显示其下 Bot 中剩得最少的额度，点一下打开对应的账号。
 
 <h3 align="center">工作台 · 把资料和创作放在对话旁</h3>
-<p align="center">网页浏览、白板、Markdown 笔记与演示文稿，在同一个工作台切换；无限画布可按需安装。<br>每段对话保留自己的工作台，可放在侧边，也可展开到主区。</p>
+<p align="center">网页浏览、白板、Markdown 笔记与演示文稿，在同一个工作台切换；更多功能可从<a href="#plugins">插件市场</a>安装。<br>每段对话保留自己的工作台，可放在侧边，也可展开到主区。</p>
 
 <a id="workbench-browser"></a>
 <h3 align="center">浏览器 · 在 App 内打开网页</h3>
@@ -209,6 +209,19 @@ Agent Bus 流程仍在同一台主机内运行；跨主机协作通过 Bot 直�
   <a href="assets/product/workbench-side-zh.png"><img src="assets/product/workbench-side-framed-zh.png" width="100%" alt="左侧为对话，右侧侧栏打开工作台"></a>
 </p>
 <p align="center"><sub>截图为真实界面，使用演示数据 · 每个对话保留自己的工作台 · 内容保存在本设备，可导出项目迁移或备份</sub></p>
+
+<a id="plugins"></a>
+<h3 align="center">插件 · 需要什么就装什么</h3>
+<p align="center">从侧栏、对话顶栏、工作台的 + 菜单或设置里打开插件市场，手机上在「我的」里。<br>官方插件一键安装，每个插件都在自己的沙箱里运行。</p>
+
+<p align="center">
+  <a href="assets/product/plugins-zh.png"><img src="assets/product/plugins-zh.png" width="85%" alt="插件市场：探索、已安装、开发者三个标签和分类筛选，官方的无限画布与速记面板插件，以及第三方插件默认关闭的提示"></a>
+</p>
+<p align="center"><sub>真实界面、演示数据 · 截图时未安装任何插件</sub></p>
+
+- **官方插件。** 无限画布：basketikun 的完整画布工作台，可与对话里的 Bot 联动（桌面端）；速记面板：侧边栏记事本（桌面和手机）。
+- **校验加沙箱。** 每次安装都核对 SHA-256，官方插件带签名；每个插件隔离运行，只能用它声明的能力和网络域名，安装前由你确认。
+- **第三方默认关闭。** 社区插件要你允许后才能安装；开发者可以在桌面端从本地文件夹加载插件。
 
 <a id="remote-screen"></a>
 <h3 align="center">屏幕控制 · 操作另一台 Mac，手机上也能看</h3>
@@ -266,9 +279,9 @@ Agent Bus 流程仍在同一台主机内运行；跨主机协作通过 Bot 直�
 
 ## 支持的引擎
 
-<p align="center"><img src="assets/product/engines.png" width="100%" alt="支持的引擎：Codex（codex）、Claude Code（claude）、Kimi Code（kimi）、DeepSeek Harness（dsh）、Antigravity（agy）、Pi（pi）"></p>
+<p align="center"><img src="assets/product/engines.png" width="100%" alt="支持的引擎：Codex（codex）、Claude Code（claude）、Kimi Code（kimi）、DeepSeek Harness（dsh）、Antigravity（agy）、Pi（pi）、oh-my-pi（omp）"></p>
 
-**基于官方原生 CLI 构建。** TaroBird 不重新实现智能体，而是直接调用 Codex、Claude Code、Kimi Code、DeepSeek Harness、Antigravity 与 Pi 的官方命令行工具。Harness 是模型背后的执行系统，涵盖智能体循环、工具调用、上下文与会话管理；由模型厂商亲自打磨的 harness，最能发挥模型的能力。TaroBird 在此之上提供桌面与手机入口、多 Bot 协作与统一的对话界面。
+**基于官方原生 CLI 构建。** TaroBird 不重新实现智能体，而是直接调用 Codex、Claude Code、Kimi Code、DeepSeek Harness、Antigravity、Pi 与 oh-my-pi（omp）的官方命令行工具。Harness 是模型背后的执行系统，涵盖智能体循环、工具调用、上下文与会话管理；由模型厂商亲自打磨的 harness，最能发挥模型的能力。TaroBird 在此之上提供桌面与手机入口、多 Bot 协作与统一的对话界面。
 
 **随上游演进持续增强。** 主机上的 CLI 升级后，其在执行、上下文处理与稳定性方面的改进会直接惠及 TaroBird 中的 Bot。具体能力取决于所安装的 CLI、账号与适配器，新增接口可能需要 TaroBird 进一步适配。[引擎能力对照](docs/client/capability-map.md)
 

@@ -178,7 +178,7 @@ Agent Bus のワークフローは引き続き 1 台のホスト内で実行さ�
 - **エンジンごとのモデル利用枠。** 設定ではエンジンごとに 1 行で、そのエンジンの Bot の中で最も残りの少ない利用枠を表示し、その値の元になっているアカウントを開けます。
 
 <h3 align="center">Workbench · 資料と制作物をチャットの横に</h3>
-<p align="center">Web 閲覧、ホワイトボード、Markdown メモ、プレゼンテーションをひとつのワークスペースで扱え、必要に応じて Infinite Canvas もインストールできます。<br>会話ごとに専用の Workbench があり、サイドパネルに表示することも、メインエリアに広げることもできます。</p>
+<p align="center">Web 閲覧、ホワイトボード、Markdown メモ、プレゼンテーションをひとつのワークスペースで扱え、<a href="#plugins">プラグインマーケット</a>から機能を追加することもできます。<br>会話ごとに専用の Workbench があり、サイドパネルに表示することも、メインエリアに広げることもできます。</p>
 
 <a id="workbench-browser"></a>
 <h3 align="center">ブラウザ · App 内で Web ページを開く</h3>
@@ -209,6 +209,19 @@ Agent Bus のワークフローは引き続き 1 台のホスト内で実行さ�
   <a href="assets/product/workbench-side-ja.png"><img src="assets/product/workbench-side-framed-ja.png" width="100%" alt="左に会話、右のサイドパネルに Workbench を開いた画面"></a>
 </p>
 <p align="center"><sub>実際の UI とデモデータ · 会話ごとに専用の Workbench · 内容はこのデバイスに保存されます。移行やバックアップにはプロジェクトをエクスポートしてください</sub></p>
+
+<a id="plugins"></a>
+<h3 align="center">プラグイン · 必要なものを追加</h3>
+<p align="center">プラグインマーケットは、サイドバー、会話のヘッダー、Workbench の + メニュー、設定から開けます。スマートフォンでは「マイページ」から開きます。<br>公式プラグインはワンステップでインストールでき、各プラグインはそれぞれのサンドボックスで動作します。</p>
+
+<p align="center">
+  <a href="assets/product/plugins-ja.png"><img src="assets/product/plugins-ja.png" width="85%" alt="プラグインマーケット：「探す」「インストール済み」「開発者」のタブとカテゴリの絞り込み、公式の Infinite Canvas と Quick Scratchpad、サードパーティ製プラグインは初期設定で無効という案内"></a>
+</p>
+<p align="center"><sub>実際の UI とデモデータ · このキャプチャではプラグインをインストールしていません</sub></p>
+
+- **公式プラグイン。** Infinite Canvas は basketikun によるキャンバス型ワークベンチで、会話の Bot と連携します（デスクトップ）。Quick Scratchpad はサイドパネルのメモ帳です（デスクトップとスマートフォン）。
+- **検証とサンドボックス。** インストールのたびに SHA-256 を照合し、公式プラグインには署名があります。各プラグインは隔離されて動作し、宣言した機能とネットワークドメインだけを使えます。インストール前にあなたが確認します。
+- **サードパーティ製は初期設定で無効。** コミュニティのプラグインは許可するまでインストールできません。開発者はデスクトップでローカルフォルダからプラグインを読み込めます。
 
 <a id="remote-screen"></a>
 <h3 align="center">画面制御 · 別の Mac を操作、スマートフォンからも表示</h3>
@@ -266,9 +279,9 @@ Agent Bus のワークフローは引き続き 1 台のホスト内で実行さ�
 
 ## 対応エンジン
 
-<p align="center"><img src="assets/product/engines.png" width="100%" alt="対応エンジン：Codex（codex）、Claude Code（claude）、Kimi Code（kimi）、DeepSeek Harness（dsh）、Antigravity（agy）、Pi（pi）"></p>
+<p align="center"><img src="assets/product/engines.png" width="100%" alt="対応エンジン：Codex（codex）、Claude Code（claude）、Kimi Code（kimi）、DeepSeek Harness（dsh）、Antigravity（agy）、Pi（pi）、oh-my-pi（omp）"></p>
 
-**公式のネイティブ CLI 上に構築。** TaroBird はエージェントを再実装しません。Codex、Claude Code、Kimi Code、DeepSeek Harness、Antigravity、Pi の公式コマンドラインツールをそのまま実行します。ハーネスとは、エージェントループ、ツールの使用、コンテキストやセッションの管理など、モデルを取り巻く実行システムのことです。提供元が自社モデルのために構築・調整したハーネスこそが、そのモデルの力を最大限に引き出します。TaroBird はその上に、デスクトップとスマートフォンからのアクセス、複数 Bot の共同作業、統一されたワークスペースを加えます。
+**公式のネイティブ CLI 上に構築。** TaroBird はエージェントを再実装しません。Codex、Claude Code、Kimi Code、DeepSeek Harness、Antigravity、Pi、oh-my-pi（omp）の公式コマンドラインツールをそのまま実行します。ハーネスとは、エージェントループ、ツールの使用、コンテキストやセッションの管理など、モデルを取り巻く実行システムのことです。提供元が自社モデルのために構築・調整したハーネスこそが、そのモデルの力を最大限に引き出します。TaroBird はその上に、デスクトップとスマートフォンからのアクセス、複数 Bot の共同作業、統一されたワークスペースを加えます。
 
 **CLI の進化とともに向上。** ホスト上の CLI が更新されると、実行、コンテキスト処理、信頼性の改善がそのまま TaroBird の Bot に反映されます。利用できる機能はインストールされた CLI、アカウント、アダプターによって異なり、新しいインターフェースには TaroBird 側の追加対応が必要になる場合があります。[エンジンの機能](docs/client/capability-map.md)
 

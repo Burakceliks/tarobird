@@ -577,10 +577,10 @@
     },
     {
       "path": "assets/product/engines.png",
-      "sha256": "51c35944fcffd3448f967a18ef3d0f15686ebacb70c9d76b1f020056fc81b0aa",
+      "sha256": "1d8aae70c40b35cb3011ae7b7e7da90dcc346f1877ca3368013251ccbba213f4",
       "reviewer": "claude",
       "method": "visual-review",
-      "note": "Visual review of the exact image: the previous engines strip unchanged plus a Pi card (Pi logo in one colour, title and command). Demonstration text only; PNG has no text or EXIF metadata."
+      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
     },
     {
       "path": "assets/product/feature-changes-en.png",
@@ -1067,14 +1067,14 @@
     },
     {
       "path": "assets/tarobot-cover-zh.png",
-      "sha256": "d98f8947bbf7ea02e1edfcd17fcc7a8d5e9db297aad4cae3c818afb52b823917",
+      "sha256": "605bedef69212626f83df1cf00fac7fb56f2da4825c4e32eec64052ed2070c80",
       "reviewer": "claude",
       "method": "visual-review",
       "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
     },
     {
       "path": "assets/tarobot-cover.png",
-      "sha256": "ecce1656000b131641d25128a2bc76c79369f48a920bed38f05ca038fa2b6996",
+      "sha256": "009347d4a7c8652eedb590a16ecd7ef4f8dd5e9cf6efcc89abff760e61937910",
       "reviewer": "claude",
       "method": "visual-review",
       "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
@@ -3832,7 +3832,28 @@
     },
     {
       "path": "assets/tarobot-cover-ja.png",
-      "sha256": "8acda3612770b97919e2716492c435f7eda0c8d76b3b13a15f282db9e17c89e4",
+      "sha256": "bff8621830abaf1271a1d5c5c99b5b64f891d08afc69296a021e89bd1512a29e",
+      "reviewer": "claude",
+      "method": "visual-review",
+      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+    },
+    {
+      "path": "assets/product/plugins-zh.png",
+      "sha256": "37b0109bfb2b3fc0d58ca5855fbfacfd63da76db9311d05cd12fc518ec850fa1",
+      "reviewer": "claude",
+      "method": "visual-review",
+      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+    },
+    {
+      "path": "assets/product/plugins-en.png",
+      "sha256": "a420164463d937ae6f0e09e87f90fe3da4415689465702a9d1d87161436e1ac9",
+      "reviewer": "claude",
+      "method": "visual-review",
+      "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+    },
+    {
+      "path": "assets/product/plugins-ja.png",
+      "sha256": "b10f6284a24add4e7d1c79e21edd6abb670be0c653c03832b901d88406c453ae",
       "reviewer": "claude",
       "method": "visual-review",
       "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."

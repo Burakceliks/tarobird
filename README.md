@@ -178,7 +178,7 @@ Agent Bus workflows still run within one host; cross-host work uses direct Bot m
 - **Model quotas by engine.** Settings shows one row per engine with the least quota left among its Bots, and opens the account behind that reading.
 
 <h3 align="center">Workbench · Keep references and creative work beside the chat</h3>
-<p align="center">Web browsing, whiteboard, Markdown notes and presentations in one workspace, with Infinite Canvas installable on demand.<br>Each conversation keeps its own Workbench, in the side panel or expanded into the main area.</p>
+<p align="center">Web browsing, whiteboard, Markdown notes and presentations in one workspace, with more from the <a href="#plugins">Plugin Marketplace</a>.<br>Each conversation keeps its own Workbench, in the side panel or expanded into the main area.</p>
 
 <a id="workbench-browser"></a>
 <h3 align="center">Browser · Web pages inside the App</h3>
@@ -209,6 +209,19 @@ Agent Bus workflows still run within one host; cross-host work uses direct Bot m
   <a href="assets/product/workbench-side-en.png"><img src="assets/product/workbench-side-framed-en.png" width="100%" alt="A conversation on the left with Workbench open in the side panel on the right"></a>
 </p>
 <p align="center"><sub>Actual UI with demonstration data · Each conversation keeps its own Workbench · Content stays on this device; export a project to move or back it up</sub></p>
+
+<a id="plugins"></a>
+<h3 align="center">Plugins · Add what you need</h3>
+<p align="center">Open the Plugin Marketplace from the sidebar, the conversation header, the Workbench + menu or Settings, and on the phone from Me.<br>Install official plugins in one step; each one runs in its own sandbox.</p>
+
+<p align="center">
+  <a href="assets/product/plugins-en.png"><img src="assets/product/plugins-en.png" width="85%" alt="The Plugin Marketplace: Discover, Installed and Developer tabs, category filters, the official Infinite Canvas and Quick Scratchpad plugins, and a note that third-party plugins are off by default"></a>
+</p>
+<p align="center"><sub>Actual UI with demonstration data · Nothing installed in this capture</sub></p>
+
+- **Official plugins.** Infinite Canvas, a full canvas workbench by basketikun that works with the conversation's Bot (desktop), and Quick Scratchpad, a side-panel notepad (desktop and phone).
+- **Checked and sandboxed.** Every install is checked against its SHA-256, official plugins are signed, and each plugin runs isolated with only the capabilities and network domains it declares; you confirm them before installing.
+- **Third-party off by default.** Community plugins stay off until you allow them, and developers can load a plugin from a local folder on desktop.
 
 <a id="remote-screen"></a>
 <h3 align="center">Screen control · Operate another Mac, or view it from your phone</h3>
@@ -266,9 +279,9 @@ Right-click a folder name or an empty area of the desktop list to group by host,
 
 ## Supported engines
 
-<p align="center"><img src="assets/product/engines.png" width="100%" alt="Supported engines: Codex (codex), Claude Code (claude), Kimi Code (kimi), DeepSeek Harness (dsh), Antigravity (agy), Pi (pi)"></p>
+<p align="center"><img src="assets/product/engines.png" width="100%" alt="Supported engines: Codex (codex), Claude Code (claude), Kimi Code (kimi), DeepSeek Harness (dsh), Antigravity (agy), Pi (pi), oh-my-pi (omp)"></p>
 
-**Built on official native CLIs.** TaroBird does not reimplement agents. It runs the official command-line tools of Codex, Claude Code, Kimi Code, DeepSeek Harness, Antigravity and Pi. A harness is the execution system around a model — its agent loop, tool use, context and session management — and the harness a provider builds and tunes for its own model brings out the best in it. TaroBird adds desktop and phone access, multi-Bot collaboration and a unified workspace on top.
+**Built on official native CLIs.** TaroBird does not reimplement agents. It runs the official command-line tools of Codex, Claude Code, Kimi Code, DeepSeek Harness, Antigravity, Pi and oh-my-pi (omp). A harness is the execution system around a model — its agent loop, tool use, context and session management — and the harness a provider builds and tunes for its own model brings out the best in it. TaroBird adds desktop and phone access, multi-Bot collaboration and a unified workspace on top.
 
 **Improves as the CLIs evolve.** When a host's CLI is updated, its gains in execution, context handling and reliability carry straight into TaroBird's Bots. Available capabilities depend on the installed CLI, account and adapter, and new interfaces may require further TaroBird adaptation. [Engine capabilities](docs/client/capability-map.md)
 
