@@ -56,6 +56,21 @@ entry the viewer chose. The original route takes precedence when it advertises
 UDP. A mismatched mapping logs `screen_udp_fallback_unverified` and leaves
 TCP available.
 
+A viewer that advertises the relay preference extension may try relay first
+when the authenticated ingress has this explicit, ready media alternate.
+The initial TCP picture still starts immediately. If the relay attempt fails,
+the viewer retires it before trying the usual direct options. The actual media
+socket's origin still governs later signaling and lease allocation. Older
+viewers and other routes keep their existing attempt order.
+
+This ordering draws on [RustDesk's path-aware connect and relay retry](https://github.com/rustdesk/rustdesk/blob/1210eb292c7b91b2435b7f53b5e4ae57a3805cca/src/client.rs#L1399).
+Its rendezvous and simultaneous candidate sessions do not fit the Host's
+single authorized RTC attempt, so they are not part of this change.
+[Moonlight's IDR recovery](https://github.com/moonlight-stream/moonlight-common-c/blob/b618ef257573b49d779ed8bf47ff1f46deca7154/src/VideoDepacketizer.c#L132)
+was compared with the existing TCP generation and keyframe recovery.
+The recovery changes no timers or frame admission here. No upstream source is
+incorporated.
+
 [English deployment guide](vps-relay-manual.md#optional-udp-boost-for-remote-screens) ·
 [中文部署指南](vps-relay-manual.zh-CN.md#可选的远程屏幕-udp-加速)
 

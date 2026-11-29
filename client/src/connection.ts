@@ -1783,7 +1783,7 @@ export class HubConnection {
     if (!route || !this.identity.hubPublicKey) throw new Error("screen_host_offline");
     const openStartMs = Date.now(), openMonoStart = performance.now();
     const rtc = canReceiveScreenRtc() && await screenViewerRtcAvailable();
-    const join = screenJoinSchema.parse(await this.screenRequest(`/api/screens/sessions?includeWindows=1${rtc ? "&screenRtc=1" : ""}`, { method: "POST", body: JSON.stringify(input) }));
+    const join = screenJoinSchema.parse(await this.screenRequest(`/api/screens/sessions?includeWindows=1${rtc ? "&screenRtc=1&screenRtcRelayFirst=1" : ""}`, { method: "POST", body: JSON.stringify(input) }));
     const openEndMs = Date.now(), openMonoRtt = Math.max(0, performance.now() - openMonoStart);
     const serverTimeOffsetMs = estimateServerTimeOffset(join.serverTime, openStartMs, openEndMs, openMonoRtt);
     if (this.closed || epoch !== this.httpEpoch || this.state.route?.url !== route.url) { void this.screenStop(join.session.id).catch(() => undefined); throw new Error("screen_route_changed"); }

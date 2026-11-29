@@ -55,6 +55,10 @@ export class RelayTunnels {
     return this.entries.find(candidate => candidate.id === entry.screenUdpFallbackRelayId
       && candidate.tunnel.online && candidate.tunnel.screenUdpEndpoint)?.tunnel ?? entry.tunnel;
   }
+  hasScreenUdpFallback(routeId: string): boolean {
+    const ingress = this.entries.find(entry => entry.id === routeId)?.tunnel;
+    return ingress !== undefined && this.screenUdpTunnel(routeId) !== ingress;
+  }
   start(): void { this.entries.forEach(({ tunnel }) => tunnel.start()); }
   stop(): void { this.entries.forEach(({ tunnel }) => tunnel.stop()); }
   get status() { const servers = this.entries.map(({ id, label, tunnel }) => ({ id, ...(label ? { label } : {}), online: tunnel.online })); return { configured: !!servers.length, online: servers.some((r) => r.online), allOnline: !!servers.length && servers.every((r) => r.online), servers }; }

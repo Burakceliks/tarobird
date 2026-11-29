@@ -341,13 +341,16 @@ test("a TCP-only screen route can use an explicitly configured UDP tunnel for th
     for (const relay of [old, shared]) expect(JSON.parse((await get(relay.status.publicPort, "/health")).body).publicKey).toBe(hub.auth.publicKey);
     expect(fleet.screenUdpTunnel("legacy")?.screenUdpEndpoint?.port).toBe(shared.status.tunnelPort);
     expect(fleet.screenUdpTunnel("unknown")).toBeUndefined();
+    expect(fleet.hasScreenUdpFallback("legacy")).toBe(true);
+    expect(fleet.hasScreenUdpFallback("shared")).toBe(false);
+    expect(fleet.hasScreenUdpFallback("unknown")).toBe(false);
     const lease = await fleet.screenUdpTunnel("legacy")?.screenUdpLease();
     expect(lease?.port).toBe(shared.status.tunnelPort);
     expect(shared.status.screenUdp?.hosts[0]?.pairs).toBe(1);
     lease?.close();
     await expect.poll(() => shared.status.screenUdp?.hosts[0]?.pairs).toBe(0);
     await shared.close();
-    await expect.poll(() => fleet.screenUdpTunnel("legacy")?.screenUdpEndpoint).toBeUndefined();
+    await expect.poll(() => fleet.hasScreenUdpFallback("legacy")).toBe(false);
     expect((await get(old.status.publicPort, "/health")).status).toBe(200);
   } finally { fleet.stop(); await old.close(); await shared.close(); await hub.close(); }
 });
@@ -373,6 +376,7 @@ test("an explicit UDP alternate with a different Host credential is ignored", as
     await expect.poll(() => fleet.status.allOnline).toBe(true);
     await expect.poll(() => fleet.screenUdpTunnel("other")?.screenUdpEndpoint).toBeDefined();
     expect(warnings).toContain("legacy: screen_udp_fallback_unverified");
+    expect(fleet.hasScreenUdpFallback("legacy")).toBe(false);
     expect(await fleet.screenUdpTunnel("legacy")?.screenUdpLease()).toBeUndefined();
     expect(other.status.screenUdp?.hosts[0]?.pairs).toBe(0);
     expect((await get(old.status.publicPort, "/health")).status).toBe(200);
