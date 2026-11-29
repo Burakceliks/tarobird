@@ -13,7 +13,7 @@ const screenChoices = `Screen transport for a new relay:
   TCP + experimental screen UDP: use --screen-udp <VPS public IPv4> or relay.screenUdp.
 Omitting the flag preserves relay.screenUdp from the deployment file.
 For screen UDP, allow IPv4 UDP on the shared tunnel port in the VPS firewall and cloud security group. Each host's HTTPS entry and the existing tunnel still use TCP.
-720p/1080p can negotiate UDP with compatible endpoints. 2K and Up to 3K currently use TCP.
+720p/1080p can negotiate UDP with compatible endpoints. 2K and Up to 3K require HD UDP support from the Host, capture App and viewer, with H.264/TCP fallback.
 ${verifyScreenMedia}`;
 
 function isPublicVpsIpv4(value: string): boolean {

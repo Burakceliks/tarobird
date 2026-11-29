@@ -24,9 +24,22 @@ keyframe even if the UDP frame was never confirmed. Control then requires a
 fresh confirmed frame of the new generation. The HUD classifies the selected
 ICE pair when the browser exposes sufficient evidence. The Hub can confirm UDP
 playback without observing the exact path. Older peers and unavailable WebRTC
-runtimes use TCP. UDP uses VP8 because the Electron sender exposes the exact
-capture timestamp for that codec. QHD and Sharp, and viewers that offer only
-H.264, use TCP.
+runtimes use TCP.
+
+720p and 1080p can use the original VP8/WebRTC capability. 2K and Up to 3K
+keep H.264/WebCodecs as their TCP codec and independently negotiate VP8 over
+WebRTC. The Hub, capture App and viewer must all support HD UDP, and the
+opt-in applies to both paths. Old peers and runtimes without the required
+VP8 encoding or decoding capability keep the H.264 TCP stream. The initial
+visible picture is always TCP. The viewer switches to HD UDP only when a
+verified frame matches that session's TCP dimensions. The capture App
+requests a 30 fps ceiling for HD UDP (or the lower accepted capture rate)
+and prioritizes retaining resolution under load. If Chromium scales the
+picture below the agreed dimensions, the viewer uses the TCP stream at the
+same quality. A smaller source may have smaller dimensions at either
+quality, since capture uses the display's available physical pixels.
+VP8 preserves the input capture timestamp needed for the encoded RTP frame
+proof. The current Electron H.264 RTP path does not provide that same proof.
 
 ## Relay and operations
 
@@ -57,6 +70,10 @@ node --import tsx client/electron/tests/screen-udp.smoke.mjs \
   --lab "$SCREEN_LAB" --electron "$ELECTRON_BIN" --browser chromium
 node --import tsx client/electron/tests/screen-udp.smoke.mjs \
   --lab "$SCREEN_LAB" --electron "$ELECTRON_BIN" --browser webkit
+node --import tsx client/electron/tests/screen-udp.smoke.mjs \
+  --lab "$SCREEN_LAB" --electron "$ELECTRON_BIN" --browser chromium --quality qhd
+node --import tsx client/electron/tests/screen-udp.smoke.mjs \
+  --lab "$SCREEN_LAB" --electron "$ELECTRON_BIN" --browser chromium --quality sharp
 ```
 
 The default relay check requires a selected UDP pair, rendered synthetic
@@ -64,8 +81,14 @@ frames, increasing per-Host relay bytes, an authorized control lease and
 continued TCP frames on the same viewing session after UDP loss. A second
 enrolled device without a screen grant must receive HTTP 403. Use
 `--mode lan` to exercise local ICE instead of relay-only ICE. The WebKit run
-uses a 390×844 touch viewport. Native App acceptance requires the installed
-viewer on the intended platform.
+uses a 390×844 touch viewport. The HD runs require full-size changing synthetic
+video (2560×1440 or 3072×1920), a selected UDP candidate pair, increasing decoded
+frames and media bytes, and full-size H.264 on the original TCP session
+after relay interruption. Run either HD command with `--legacy-peer viewer`
+or `--legacy-peer target` to exercise the previous capability contract. Use
+`--no-hd-encoder` to exercise TCP when the target rejects the HD encoder probe.
+These are isolated macOS Electron and Chromium checks. Native App acceptance
+requires the installed viewer on the intended platform.
 
 For the first-frame race, run the Chromium command with `--before-confirm drop`
 and then with `--before-confirm timeout`. Both variants withhold only the Hub's

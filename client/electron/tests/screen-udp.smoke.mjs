@@ -14,7 +14,7 @@ import { HubServer } from '../../../src/hub/server.ts';
 import { startHubControl } from '../../../src/hub/service.ts';
 import { deviceProof, hashSecret } from '../../../src/hub/auth.ts';
 import { screenConfigureText } from '../../../src/client-protocol/remote-screen.ts';
-import { SCREEN_RTC_SEQUENCE_START, screenRtcOfferText } from '../../../src/client-protocol/screen-rtc.ts';
+import { SCREEN_RTC_SEQUENCE_START, SCREEN_RTC_HD_FEATURE, screenRtcOfferText } from '../../../src/client-protocol/screen-rtc.ts';
 import { deviceActionProofText } from '../../../src/client-protocol/device-actions.ts';
 import { RelayServer } from '../../../src/relay/server.ts';
 import { RelayTunnel } from '../../../src/relay/tunnel.ts';
@@ -24,17 +24,23 @@ import { isolatedRoot } from '../isolation.mjs';
 import { helperEnvironment } from '../helper-rpc.mjs';
 
 const { values } = parseArgs({ options: { lab: { type: 'string' }, electron: { type: 'string' }, browser: { type: 'string' }, mode: { type: 'string' },
-  'before-confirm': { type: 'string' } } });
+  'before-confirm': { type: 'string' }, quality: { type: 'string' }, 'legacy-peer': { type: 'string' }, 'no-hd-encoder': { type: 'boolean' } } });
 if (!values.lab || !values.electron || !['chromium', 'webkit'].includes(values.browser ?? 'chromium') || !['relay', 'lan'].includes(values.mode ?? 'relay')) throw new Error('usage: --lab <private .noindex dir> --electron <executable> [--browser chromium|webkit] [--mode relay|lan]');
 const mode = values.mode ?? 'relay', engine = values.browser ?? 'chromium';
-const beforeConfirm = values['before-confirm'];
+const beforeConfirm = values['before-confirm'], quality = values.quality, legacy = values['legacy-peer'];
+if (quality && (!['qhd', 'sharp'].includes(quality) || beforeConfirm)) throw new Error('--quality requires qhd or sharp and cannot combine with --before-confirm');
+if (legacy && (!quality || !['viewer', 'target'].includes(legacy))) throw new Error('--legacy-peer requires an HD quality and viewer or target');
+const noHdEncoder = values['no-hd-encoder'];
+if (noHdEncoder && (!quality || legacy)) throw new Error('--no-hd-encoder requires an HD quality without a legacy peer');
+const [expectedWidth, expectedHeight] = quality === 'qhd' ? [2560, 1440] : quality === 'sharp' ? [3072, 1920] : [640, 360];
 if (beforeConfirm && (mode !== 'relay' || !['drop', 'timeout'].includes(beforeConfirm))) throw new Error('--before-confirm requires relay mode and drop or timeout');
 const run = await mkdtemp(path.join(await isolatedRoot(values.lab), 'screen-udp-'));
 const app = path.join(run, 'app'), capture = path.join(app, 'screen-capture'), hostDir = path.join(run, 'hub');
 const here = path.dirname(fileURLToPath(import.meta.url)), electronDir = path.dirname(here);
 await mkdir(capture, { recursive: true });
 await Promise.all([
-  build({ entryPoints: [path.join(electronDir, 'screen-capture-page.mjs')], outfile: path.join(capture, 'capture.js'), bundle: true, format: 'iife', platform: 'browser', target: 'chrome140' }),
+  build({ entryPoints: [path.join(electronDir, 'screen-capture-page.mjs')], outfile: path.join(capture, 'capture.js'), bundle: true, format: 'iife', platform: 'browser', target: 'chrome140',
+    ...(noHdEncoder ? { banner: { js: "Object.defineProperty(navigator.mediaCapabilities, 'encodingInfo', { value: async () => ({ supported: false }) });" } } : {}) }),
   build({ entryPoints: [path.join(electronDir, 'screen-capture-preload.mjs')], outfile: path.join(app, 'capture-preload.cjs'), bundle: true, format: 'cjs', platform: 'node', external: ['electron'] }),
   build({ entryPoints: [path.join(here, 'screen-udp-smoke-main.mjs')], outfile: path.join(app, 'main.mjs'), bundle: true, format: 'esm', platform: 'node',
     external: ['electron'], banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' } }),
@@ -60,7 +66,7 @@ const wait = async (f, ms = 8000) => {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
 };
-let relay, tunnel, web, hub, child, browser, stop, join, viewer, tamperDenied;
+let relay, tunnel, web, hub, child, browser, stop, join, viewer, tamperDenied, rejectedEncoderOffer = false;
 const postHub = (body, token) => fetch(hub.url + '/api/screens/rtc', {
   method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body),
 });
@@ -89,6 +95,7 @@ try {
           tamperDenied = (await postHub({ ...value, sdp: altered }, viewer.token)).status;
         }
         const result = await postHub(value, viewer.token);
+        if (noHdEncoder && value.type === 'offer' && result.status === 409 && (await result.clone().json()).error === 'screen_rtc_answer_unavailable') rejectedEncoderOffer = true;
         if (!result.ok) console.error('signal', value.type, value.mode, result.status, await result.clone().text());
         return json(res, result.status, await result.json());
       }
@@ -123,18 +130,30 @@ try {
     grants: [{ deviceId: paired.deviceId, publicKey: paired.publicKey, permission: 'control' }] };
   const proof = await hub.auth.prepareDeviceAction({ operation: 'screen-grant', target: hashSecret(screenConfigureText(config)) }, local.token, local.session);
   await hub.remoteScreen.configure(local.session, config, { nonce: proof.nonce, signature: sign(null, Buffer.from(deviceActionProofText(proof)), owner.privateKey).toString('base64') });
+  if (legacy === 'target') {
+    // Simulate the older target's negotiated feature list, on the same socket.
+    const register = hub.remoteScreen.registerService.bind(hub.remoteScreen);
+    hub.remoteScreen.registerService = (ticket, desktop, sink, features) =>
+      register(ticket, desktop, sink, features.filter(feature => feature !== SCREEN_RTC_HD_FEATURE));
+  }
   stop = await startHubControl(hostDir, () => ({ running: true, pid: process.pid, url: hub.url, instanceUrl: hub.instanceUrl, publicKey: hub.auth.publicKey }),
     () => {}, { screenServiceTicket: id => hub.remoteScreen.serviceTicket(id) });
-  child = spawn(values.electron, [app, hostDir], { env: helperEnvironment(), stdio: ['ignore', 'inherit', 'inherit'] });
+  child = spawn(values.electron, [app, hostDir, quality ?? 'balanced'], { env: helperEnvironment(), stdio: ['ignore', 'inherit', 'inherit'] });
   let status;
   await wait(async () => {
     if (child.exitCode !== null || child.signalCode) throw new Error(`Electron target exited: ${child.exitCode ?? child.signalCode}`);
     return (status = await hub.remoteScreen.status(remote.session)).desktop;
   }, 14_000);
   const display = status.desktop.displays[0];
-  join = await hub.remoteScreen.open(remote.session, { desktopId: status.desktop.desktopId, displayId: display.id,
-    displayRevision: display.revision, requestId: randomUUID(), codecs: ['vp8', 'h264'] }, { rtc: true });
-  if (!join.rtc) throw new Error('target did not negotiate RTC support');
+  const query = 'screenRtc=1' + (quality && legacy !== 'viewer' ? '&screenRtcHd=1' : '');
+  const opened = await fetch(hub.url + '/api/screens/sessions?' + query, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + viewer.token },
+    body: JSON.stringify({ desktopId: status.desktop.desktopId, displayId: display.id, displayRevision: display.revision,
+      requestId: randomUUID(), ...(quality ? { quality, codecs: ['h264'] } : { codecs: ['vp8', 'h264'] }) }),
+  });
+  if (opened.status !== 201) throw new Error('screen session could not be opened');
+  join = await opened.json();
+  if (!!join.rtc === !!legacy) throw new Error('unexpected RTC negotiation');
   const denied = await postHub({ type: 'prepare', sessionId: join.session.id, generation: join.session.generation, mode: 'relay' }, outsider.token);
   if (denied.status !== 403) throw new Error('ungranted device could reach signaling');
   browser = await (engine === 'webkit' ? webkit : chromium).launch();
@@ -147,15 +166,24 @@ try {
   });
   await page.addInitScript(() => {
     const native = window.RTCPeerConnection;
-    window.screenPeerStats = [];
+    window.screenSelectedStats = null;
     window.RTCPeerConnection = class extends native {
       constructor(config) {
         super(config);
         const timer = setInterval(() => {
           if (this.connectionState === 'closed') { clearInterval(timer); return; }
           void this.getStats().then(stats => {
-            window.screenPeerStats = Array.from(stats.values()).filter(s => ['transport', 'inbound-rtp', 'local-candidate', 'remote-candidate'].includes(s.type))
-              .map(({ type, kind, protocol, framesDecoded, dtlsState, candidateType }) => ({ type, kind, protocol, framesDecoded, dtlsState, candidateType }));
+            const inbound = [...stats.values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video');
+            const transport = inbound && stats.get(inbound.transportId), pair = transport && stats.get(transport.selectedCandidatePairId);
+            if (!pair) return;
+            const candidate = id => {
+              const { protocol, candidateType } = stats.get(id) ?? {};
+              return { protocol, candidateType };
+            };
+            const { frameWidth, frameHeight, framesDecoded, bytesReceived, framesPerSecond } = inbound;
+            window.screenSelectedStats = { ice: pair.state, dtls: transport.dtlsState, local: candidate(pair.localCandidateId),
+              remote: candidate(pair.remoteCandidateId), codec: stats.get(inbound.codecId)?.mimeType,
+              frameWidth, frameHeight, framesDecoded, bytesReceived, framesPerSecond };
           });
         }, 200);
       }
@@ -165,7 +193,16 @@ try {
   page.on('pageerror', error => { pageErrors.push(error.message); console.error('viewer', error.message); });
   await page.goto(webUrl + '/?mode=' + mode);
   let report;
-  if (beforeConfirm) {
+  if (legacy || noHdEncoder) {
+    if (noHdEncoder) await wait(() => rejectedEncoderOffer);
+    await page.waitForFunction(() => window.receipt?.tcpAcks >= 5 && window.receipt.value?.fresh && window.receipt.value.metrics?.codec === 'h264');
+    const actual = await page.evaluate(() => ({ ...window.receipt, pixels: window.fixturePixels(), peer: window.screenSelectedStats }));
+    await page.waitForFunction(pixels => window.fixturePixels().some((value, i) => value !== pixels[i]), actual.pixels);
+    if (actual.peer || actual.udpAcks || actual.closed || denied.status !== 403
+      || actual.value.width !== expectedWidth || actual.value.height !== expectedHeight) throw new Error('legacy compatibility TCP failed');
+    report = { quality, ...(legacy ? { legacy } : { rejectedEncoderOffer }), tcpAcks: actual.tcpAcks, codec: actual.value.metrics.codec, width: actual.value.width,
+      height: actual.value.height, changedPixels: true, udpNegotiated: !!join.rtc };
+  } else if (beforeConfirm) {
     await page.waitForFunction(() => window.receipt?.udpAcks > 0, undefined, { timeout: 20_000 });
     await wait(() => withheld > 0);
     const before = await page.evaluate(() => ({ ...window.receipt, pixels: window.fixturePixels() }));
@@ -200,7 +237,7 @@ try {
     try {
       await page.waitForFunction(() => window.receipt?.value?.metrics?.udpConnected && window.receipt?.udpAcks >= 5 && window.receipt?.value?.fresh, undefined, { timeout: 20_000 });
     } catch (error) {
-      console.error(JSON.stringify({ viewer: await page.evaluate(() => window.receipt), stats: await page.evaluate(() => window.screenPeerStats), relay: relay.status.screenUdp,
+      console.error(JSON.stringify({ viewer: await page.evaluate(() => window.receipt), stats: await page.evaluate(() => window.screenSelectedStats), relay: relay.status.screenUdp,
         hub: (await hub.remoteScreen.status(remote.session, { udpStatus: true })).udpStatus }));
       throw error;
     }
@@ -208,6 +245,19 @@ try {
     if (tamperDenied !== 403) throw new Error('a substituted DTLS fingerprint was accepted');
     const udp = await page.evaluate(() => ({ ...window.receipt, value: window.receipt.value }));
     const relayBytes = relay.status.screenUdp.hosts[0].bytesForwarded;
+    let hd;
+    if (quality) {
+      const previous = await page.evaluate(() => ({ peer: window.screenSelectedStats, pixels: window.fixturePixels() }));
+      await page.waitForFunction(sample => window.screenSelectedStats?.framesDecoded > sample.peer.framesDecoded
+        && window.screenSelectedStats?.bytesReceived > sample.peer.bytesReceived
+        && window.fixturePixels().some((value, i) => value !== sample.pixels[i]), previous);
+      hd = await page.evaluate(() => window.screenSelectedStats);
+      if (hd.frameWidth !== expectedWidth || hd.frameHeight !== expectedHeight || hd.codec !== 'video/VP8'
+        || hd.ice !== 'succeeded' || hd.dtls !== 'connected' || hd.local.protocol !== 'udp' || hd.remote.protocol !== 'udp'
+        || mode === 'relay' && (hd.local.candidateType !== 'relay' || hd.remote.candidateType !== 'relay')
+        || udp.value.width !== expectedWidth || udp.value.height !== expectedHeight || (udp.firstTcpAt > udp.firstUdpAt) || !udp.firstTcpAt)
+        throw new Error('full-size moving HD UDP picture was not proven');
+    }
     if (mode === 'relay' ? udp.value.metrics.route !== 'udp_vps_relay' || relayBytes <= 0
       : !['udp_lan_direct', 'udp_direct'].includes(udp.value.metrics.route)) throw new Error('selected route was not exercised');
     const status = async (query, token = viewer.token) => {
@@ -225,6 +275,7 @@ try {
     await page.evaluate(() => window.viewer.input({ kind: 'move', x: .4, y: .5 }));
     await wait(() => access(path.join(app, 'synthetic-input')).then(() => true, () => false));
     const before = await page.evaluate(() => window.receipt.tcpAcks);
+    let lossAt;
     if (mode === 'relay') {
       await page.evaluate(() => {
         const canvas = document.querySelector('canvas');
@@ -236,6 +287,7 @@ try {
           if (pixel[0] + pixel[1] + pixel[2] < 20) window.blackFrames++;
         }, 25);
       });
+      lossAt = await page.evaluate(() => (window.receipt.lossAt = performance.now()));
       // Interrupt only the real UDP listener in this isolated process.
       relay.screenUdp.close();
       relay.screenUdp = undefined;
@@ -249,7 +301,22 @@ try {
     });
     if (mode === 'relay' && (!(after.watchedFrames > 10) || after.blackFrames !== 0)) throw new Error('canvas became black during fallback');
     if (after.closed !== 0) throw new Error('screen sockets closed during fallback');
-    report = { mode, engine, viewport: page.viewportSize(), denied: denied.status, tamperDenied, udpAcks: udp.udpAcks,
+    let recovery;
+    if (quality && mode === 'relay') {
+      await page.waitForFunction(generation => window.receipt.tcpGeneration > generation
+        && window.receipt.value.metrics?.codec === 'h264', udp.tcpGeneration);
+      const afterLoss = await page.evaluate(() => ({ pixels: window.fixturePixels(), state: window.receipt.value, generation: window.receipt.tcpGeneration }));
+      await page.waitForFunction(pixels => window.fixturePixels().some((value, i) => value !== pixels[i]), afterLoss.pixels);
+      const sessions = (await hub.remoteScreen.status(remote.session)).sessions;
+      if (sessions.length !== 1 || sessions[0].id !== join.session.id || afterLoss.generation <= udp.tcpGeneration
+        || afterLoss.state.metrics.codec !== 'h264' || afterLoss.state.width !== expectedWidth || afterLoss.state.height !== expectedHeight
+        || !after.fallbackAt || after.fallbackAt < lossAt) throw new Error('HD recovery did not preserve session and H.264 picture: '
+          + JSON.stringify({ generation: afterLoss.generation, before: udp.tcpGeneration, width: afterLoss.state.width,
+            height: afterLoss.state.height, codec: afterLoss.state.metrics.codec, fallbackAt: after.fallbackAt, lossAt }));
+      recovery = { sameSession: true, changedPixels: true, fallbackMs: Math.round(after.fallbackAt - lossAt), codec: 'h264',
+        width: afterLoss.state.width, height: afterLoss.state.height, generation: afterLoss.generation };
+    }
+    report = { mode, engine, ...(hd ? { quality, selected: hd, changedPixels: true, tcpFirst: true, recovery } : {}), viewport: page.viewportSize(), denied: denied.status, tamperDenied, udpAcks: udp.udpAcks,
       udpMetrics: udp.value.metrics, relayBytes, confirmedControl: true, closedSockets: after.closed,
       ...(mode === 'relay' ? { fallbackTcpAcks: after.tcpAcks - before, blackFrames: after.blackFrames,
         sampledCanvasFrames: after.watchedFrames } : {}) };

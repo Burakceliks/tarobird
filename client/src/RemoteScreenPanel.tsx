@@ -10,7 +10,7 @@ import { RemoteScreenViewer, supportedScreenCodecs, type ViewerState } from "./r
 import { screenError } from "./screen-errors.js";
 import { t, useLocale, type SupportedLocale } from "./i18n.js";
 import "./remote-screen.css";
-import { SCREEN_DEFAULT_QUALITY, type ScreenQuality } from "../../src/client-protocol/screen-quality.js";
+import { SCREEN_DEFAULT_QUALITY, screenQualityProfile, type ScreenQuality } from "../../src/client-protocol/screen-quality.js";
 import { useScreenFullscreen } from "./use-screen-fullscreen.js";
 import { isMobileScreenApp, mobileScreenViewerTransport, screenViewerFlight } from "./mobile-screen-viewer-transport.js";
 import { isScreenReasonCode } from "./screen-errors.js";
@@ -59,11 +59,12 @@ function resolveScreenRoute(routeName?: "Direct" | "Tailscale" | "VPS" | "Cloudf
   return tcpRouteFromConnectionRoute(routeName === "Cloudflare" ? undefined : routeName);
 }
 
-function ScreenMetricsOverlay({ metrics, activeRoute, udpRequested, udpConnected, fallbackWidth, fallbackHeight }: {
+function ScreenMetricsOverlay({ metrics, activeRoute, udpRequested, udpConnected, hdNotNegotiated, fallbackWidth, fallbackHeight }: {
   metrics?: ScreenPerformanceSnapshot;
   activeRoute: ScreenRouteKind;
   udpRequested: boolean;
   udpConnected: boolean;
+  hdNotNegotiated: boolean;
   fallbackWidth?: number;
   fallbackHeight?: number;
 }) {
@@ -84,7 +85,8 @@ function ScreenMetricsOverlay({ metrics, activeRoute, udpRequested, udpConnected
     <div className="screen-metrics-row"><span>{t("端到端延迟")}</span><strong>{latency !== null && latency !== undefined ? `${latency} ms${p95 !== null && p95 !== undefined ? ` (p95 ${p95})` : ""}` : "—"}</strong></div>
     <div className="screen-metrics-row"><span>{t("码率与分辨率")}</span><strong>{bitrate}{w && h ? ` · ${w}×${h}` : ""}{codec ? ` · ${codec}` : ""}</strong></div>
     <div className="screen-metrics-row"><span>{t("丢帧 / 跳帧")}</span><strong>{dropped} / {skipped}</strong></div>
-    <div className="screen-metrics-row"><span>{t("当前链路")}</span><strong>{routeDisplayLabel(route, isUdpRequested, isUdpConnected)}</strong></div>
+    <div className="screen-metrics-row"><span>{t("当前链路")}</span><strong>{routeDisplayLabel(route, isUdpRequested && !hdNotNegotiated, isUdpConnected)}</strong></div>
+    {hdNotNegotiated && <div className="screen-metrics-row"><span>UDP</span><strong>{t("本次会话未协商高清 UDP")}</strong></div>}
   </div>;
 }
 
@@ -269,6 +271,7 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
   const activeRoute = resolveScreenRoute(connState.route?.name, hint?.connection === connection && hint.url === connState.route?.url ? hint.route : undefined);
   const udpRequested = status?.udpStatus?.enabled ?? false;
   const udpConnected = state.metrics?.udpConnected === true;
+  const hdNotNegotiated = udpRequested && screenQualityProfile(quality).h264Only && state.state !== "closed" && viewer.current?.join.rtc !== true;
   useEffect(() => {
     viewer.current?.setRoute(activeRoute, { udpRequested });
   }, [activeRoute, udpRequested]);
@@ -341,7 +344,7 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
         onKeyUp={e=>{if(!state.controlling||e.nativeEvent.isComposing||!screenKeyCodeSchema.safeParse(e.code).success)return;e.preventDefault();viewer.current?.input({kind:"key",code:screenControllerCode(e.code,controller,modifierMode,target),down:false});}}
       />
     </div>
-    {showMetrics&&<ScreenMetricsOverlay metrics={state.metrics} activeRoute={activeRoute} udpRequested={udpRequested} udpConnected={udpConnected} fallbackWidth={state.width} fallbackHeight={state.height}/>}
+    {showMetrics&&<ScreenMetricsOverlay metrics={state.metrics} activeRoute={activeRoute} udpRequested={udpRequested} udpConnected={udpConnected} hdNotNegotiated={hdNotNegotiated} fallbackWidth={state.width} fallbackHeight={state.height}/>}
     </div>
 
   </aside>;

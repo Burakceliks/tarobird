@@ -28,6 +28,16 @@ export function screenRtcCodecs(codecs: RtcCodec[] | undefined): RtcCodec[] {
   return usable.some(value => value.mimeType.toLowerCase() === "video/vp8") ? usable : [];
 }
 
+/** RTP has its own codec capability, independent of the TCP WebCodecs path.
+ * A positive probe is provisional: require actual full-size decoded frames. */
+export async function screenRtcHdSupported(direction: "encoding" | "decoding", width: number, height: number, bitrate: number, framerate: number) {
+  try {
+    const config = { type: "webrtc" as const, video: { contentType: "video/VP8", width, height, bitrate, framerate } };
+    const capabilities = navigator.mediaCapabilities;
+    return (await (direction === "encoding" ? capabilities.encodingInfo(config) : capabilities.decodingInfo(config))).supported;
+  } catch { return false; }
+}
+
 export function screenRtcConfiguration(mode: ScreenRtcMode, ice?: ScreenRtcIce): RTCConfiguration {
   if (!ice) return { iceServers: [] };
   if (mode === "p2p") return { iceServers: [{ urls: `stun:${ice.address}:${ice.port}` }] };

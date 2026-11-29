@@ -2304,6 +2304,7 @@ export class HubServer {
       // `includeWindows=1`: this client can read a Windows desktop. Older ones parse the reply strictly as a Mac's.
       // `includeUdpStatus=1`: this client can read `udpStatus` and `policy.udpBoost`. Older ones parse the reply strictly.
       const screenViewer = {
+        rtcHd: url.searchParams.get("screenRtcHd") === "1",
         windows: url.searchParams.get("includeWindows") === "1",
         udpStatus: url.searchParams.get("includeUdpStatus") === "1",
         rtc: url.searchParams.get("screenRtc") === "1",

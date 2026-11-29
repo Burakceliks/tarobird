@@ -73,7 +73,9 @@ For a new relay, choose one of these screen transport modes:
   or set `relay.screenUdp`. The installer adds IPv4 UDP on the shared tunnel
   port. Allow that UDP port in the VPS cloud security group as well. The
   existing mTLS tunnel and each host's HTTPS port still use TCP. Compatible
-  endpoints can negotiate UDP at 720p/1080p. 2K and Up to 3K currently use TCP.
+  endpoints can negotiate UDP at 720p/1080p. 2K and Up to 3K require HD UDP
+  support from the Host, capture App and viewer. They use H.264/TCP if that
+  capability is unavailable or a full-size UDP picture cannot be sustained.
 
 An interactive apply asks before opening SSH when there is no transport flag or
 `relay.screenUdp` setting. Choose 2 to enter the VPS public IPv4 address, or

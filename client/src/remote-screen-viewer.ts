@@ -130,10 +130,10 @@ export class RemoteScreenViewer {
     if(Math.max(value.width,value.height)>limit.longEdge||value.width*value.height>limit.area||limit.h264Only&&value.codec!=="h264")throw new Error("screen_stream_invalid");
   }
   private startRtc() {
-    if (this.rtc || !this.join.rtc || !this.rtcSignaling || !this.visible || this.disposed) return;
+    if (this.rtc || !this.join.rtc || !this.rtcSignaling || !this.visible || this.disposed || !this.stream) return;
     this.rtc = new ScreenRtcReceiver(this.join, this.rtcSignaling, picture => this.drawRtc(picture),
       stamp => this.ackRtc(stamp), stats => this.updateRtcStats(stats), () => this.fallbackRtc());
-    this.rtc.start();
+    this.rtc.start(this.stream);
   }
   private drawRtc({ picture, width, height, route, stamp }: RtcDraw) {
     if (!this.visible || this.disposed) return;

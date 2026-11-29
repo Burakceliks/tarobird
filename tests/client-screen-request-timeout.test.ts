@@ -23,6 +23,7 @@ vi.mock("../client/src/transport.js", () => ({
     });
   },
 }));
+vi.mock("../client/src/mobile-screen-viewer-transport.js", () => ({ screenViewerRtcAvailable: async () => true }));
 // The module-level client cache opens IndexedDB; screen calls never touch it.
 // An inert stand-in: open requests never complete.
 class InertRequest extends EventTarget {}
@@ -40,7 +41,7 @@ function connection() {
 const open = { desktopId: "desktop_1", displayId: "display", displayRevision: 1, requestId: "request_1", codecs: ["h264" as const], quality: "sharp" as const };
 
 beforeEach(() => { vi.useFakeTimers(); network.calls.length = 0; network.late.length = 0; network.body.length = 0; network.mode = "stall"; });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("remote-screen HTTP calls have their own short bound", () => {
   it("is 15 s, far below the general 5-minute HTTP bound", () => { expect(SCREEN_REQUEST_TIMEOUT_MS).toBe(15_000); });
@@ -136,4 +137,25 @@ describe("remote-screen HTTP calls have their own short bound", () => {
     await vi.advanceTimersByTimeAsync(300_000);
     expect(await pending).toBeInstanceOf(DOMException);
   });
+});
+
+it.each([true, false])("announces HD receive support (%s) only through an optional query", async supported => {
+  vi.stubGlobal("RTCPeerConnection", class {});
+  vi.stubGlobal("HTMLVideoElement", class { requestVideoFrameCallback() {} });
+  vi.stubGlobal("RTCRtpReceiver", function () {});
+  Object.assign(globalThis.RTCRtpReceiver, { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8" }] }) });
+  const decodingInfo = vi.fn(async () => ({ supported }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
+  const { value } = connection();
+  const result = value.screenOpen(open).catch(error => error);
+  await vi.advanceTimersByTimeAsync(0);
+  const call = network.calls.at(0)!;
+  const url = new URL(call.route, "https://example.invalid");
+  expect(url.searchParams.get("screenRtc")).toBe("1");
+  expect(url.searchParams.has("screenRtcHd")).toBe(supported);
+  expect(JSON.parse(call.init.body as string)).toEqual(open);
+  expect(decodingInfo.mock.calls).toHaveLength(2);
+  expect(decodingInfo).toHaveBeenCalledWith({ type: "webrtc", video: expect.objectContaining({ width: 3072, height: 1920, framerate: 30 }) });
+  await vi.advanceTimersByTimeAsync(SCREEN_REQUEST_TIMEOUT_MS);
+  expect(await result).toMatchObject({ code: "screen_request_timeout" });
 });

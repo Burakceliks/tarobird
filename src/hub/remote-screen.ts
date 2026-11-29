@@ -11,7 +11,7 @@ import type { ScreenFrameHeader } from "../client-protocol/screen-wire.js";
 import { screenQualityProfile, type ScreenQuality } from "../client-protocol/screen-quality.js";
 import type { ScreenTcpRouteKind } from "../client-protocol/screen-metrics.js";
 
-import { screenRtcAnswerText, screenRtcDirection, screenRtcHasRoute, screenRtcOfferText, screenRtcRequestSchema, SCREEN_RTC_FEATURE, SCREEN_RTC_SEQUENCE_START,
+import { screenRtcAnswerText, screenRtcDirection, screenRtcHasRoute, screenRtcOfferText, screenRtcRequestSchema, SCREEN_RTC_FEATURE, SCREEN_RTC_HD_FEATURE, SCREEN_RTC_SEQUENCE_START,
   type ScreenRtcAnswer, type ScreenRtcFrame, type ScreenRtcIce, type ScreenRtcMode } from "../client-protocol/screen-rtc.js";
 import type { ScreenUdpLease } from "../relay/tunnel.js";
 
@@ -103,7 +103,7 @@ export class HubRemoteScreen {
         udpStatus: udpEnabled
           ? active
             ? { enabled: true, state: "connected" as const, route: "udp_connected" as const, tcpRoute: route }
-            : { enabled: true, state: "fallback_tcp" as const, route, reasonCode: !visible.length || this.serviceFeatures.has(SCREEN_RTC_FEATURE) && visible.some(s => s.rtcAllowed || screenQualityProfile(s.quality).h264Only)
+            : { enabled: true, state: "fallback_tcp" as const, route, reasonCode: !visible.length || this.serviceFeatures.has(SCREEN_RTC_FEATURE) && visible.some(s => s.rtcAllowed)
               ? "udp_transport_unavailable" as const : "peer_unsupported" as const }
           : { enabled: false, state: "disabled" as const, route, reasonCode: "disabled" as const },
       } : {}) };
@@ -210,7 +210,7 @@ export class HubRemoteScreen {
   private readableBy(viewer: ScreenViewerOptions, platform = this.desktop?.platform): boolean { return platform === "macos" || platform === "windows" && viewer.windows === true; }
   /** `viewer` as for `status`: a client that cannot read a Windows desktop
    * would drive it with Mac keys and shortcuts, so it is refused, not served. */
-  async open(session: AuthSession, raw: unknown, viewer: ScreenViewerOptions = {}): Promise<ScreenJoin> {
+  async open(session: AuthSession, raw: unknown, viewer: ScreenViewerOptions & { rtcHd?: boolean } = {}): Promise<ScreenJoin> {
     const input = screenOpenSchema.parse(raw); await this.readPolicy(); const { device } = await this.principal(session);
     const grant = this.policy!.grants.find(g => g.deviceId === device.id && g.publicKey === device.public_key);
     if (!this.policy!.enabled || !grant) throw new HubError("screen_not_authorized", 403);
@@ -220,7 +220,7 @@ export class HubRemoteScreen {
       if (!this.sessions.has(previous.join.session.id)) throw new HubError("screen_session_closed", 410);
       // The same question is asked of a repeated request as of the first one:
       // a receipt admitted with the opt-in is not handed to a request without it.
-      if (previous.join.rtc && !viewer.rtc) throw new HubError("screen_request_conflict", 409);
+      if (previous.join.rtc && (!viewer.rtc || (screenQualityProfile(previous.join.quality).h264Only && !viewer.rtcHd))) throw new HubError("screen_request_conflict", 409);
       if (!this.readableBy(viewer, previous.platform ?? this.desktop?.platform)) throw new HubError("screen_client_update_required", 409);
       return structuredClone(previous.join);
     }
@@ -239,7 +239,9 @@ export class HubRemoteScreen {
     const value: ScreenSession = { id: id("screen"), desktopId: input.desktopId, generation: id("generation"), display: structuredClone(display),
       deviceId: device.id, deviceName: device.name, controlAllowed: grant.permission === "control", state: "connecting", createdAt: this.now() };
     const rtcAllowed = viewer.rtc === true && this.policy!.udpBoost === true && this.serviceFeatures.has(SCREEN_RTC_FEATURE)
-      && input.codecs.includes("vp8") && !screenQualityProfile(input.quality).h264Only;
+      && (screenQualityProfile(input.quality).h264Only
+        ? viewer.rtcHd === true && this.serviceFeatures.has(SCREEN_RTC_HD_FEATURE)
+        : input.codecs.includes("vp8"));
     const join: ScreenJoin = { session: value, controlTicket: this.issueTicket("control", value.id).ticket, mediaTicket: this.issueTicket("media", value.id).ticket, expiresAt: this.now() + SCREEN_TICKET_MS, serverTime: this.now(),
       ...(input.quality !== undefined ? { quality: input.quality } : {}), ...(rtcAllowed ? { rtc: true } : {}) };
     this.sessions.set(value.id, { value, auth: session, publicKey: device.public_key, frames: new Map(), lastFrame: 0, lastKeyRequest: 0, visible: true, started: false, direct: false, route: viewer.route ?? "tcp_default", mediaBytesPerMs: SCREEN_MEDIA_BYTES_PER_MS, codecs: input.codecs, quality: input.quality, flight: input.flight, streamGeneration: 1, awaitingKey: true, lastCapture: 0, rateAt: this.now(), rateBudget: 180, rtcAllowed });

@@ -23,7 +23,7 @@ const stamp = (rtpTimestamp: number, attemptNonce = nonce): ScreenRtcFrame => ({
   streamGeneration: 1, frameSequence: SCREEN_RTC_SEQUENCE_START + rtpTimestamp, rtpTimestamp, captureMs: 1,
 });
 
-function fixture() {
+function fixture(currentJoin = join) {
   let callback: VideoFrameRequestCallback;
   let nextCallback = 0;
   const video = {
@@ -68,10 +68,10 @@ function fixture() {
     throw new Error("Unexpected signaling request");
   });
   const draw = vi.fn(), receipt = vi.fn(), stats = vi.fn(), fallback = vi.fn();
-  const receiver = new ScreenRtcReceiver(join, { request, signOffer: async () => signature, verifyAnswer: () => true }, draw, receipt, stats, fallback);
-  const tickFrame = (rtpTimestamp: number) => {
+  const receiver = new ScreenRtcReceiver(currentJoin, { request, signOffer: async () => signature, verifyAnswer: () => true }, draw, receipt, stats, fallback);
+  const tickFrame = (rtpTimestamp: number, width = 640, height = 360) => {
     const deliver = callback;
-    const meta = { rtpTimestamp, presentationTime: 0, expectedDisplayTime: 0, mediaTime: 0, presentedFrames: 1, width: 640, height: 360 };
+    const meta = { rtpTimestamp, presentationTime: 0, expectedDisplayTime: 0, mediaTime: 0, presentedFrames: 1, width, height };
     deliver(performance.now(), meta);
     return () => deliver(performance.now(), meta);
   };
@@ -140,6 +140,26 @@ it("falls back to TCP once after a painted route fails and discards late frames 
     expect(f.receipt).not.toHaveBeenCalled();
     expect(f.fallback).toHaveBeenCalledOnce();
     expect(f.peer.close).toHaveBeenCalledOnce();
+  } finally {
+    f.receiver.stop();
+    f.releaseClose();
+  }
+});
+
+it("keeps HD TCP until a full-size UDP picture and retires UDP when it shrinks", async () => {
+  const f = fixture({ ...join, quality: "sharp" });
+  try {
+    f.receiver.start({ width: 3072, height: 1920 });
+    await vi.advanceTimersByTimeAsync(250);
+    f.receiver.receive(stamp(1));
+    f.tickFrame(1, 1920, 1200);
+    expect(f.draw).not.toHaveBeenCalled();
+    f.receiver.receive(stamp(2));
+    f.tickFrame(2, 3072, 1920);
+    expect(f.draw).toHaveBeenCalledOnce();
+    f.tickFrame(3, 1920, 1200);
+    expect(f.draw).toHaveBeenCalledOnce();
+    expect(f.fallback).toHaveBeenCalledOnce();
   } finally {
     f.receiver.stop();
     f.releaseClose();

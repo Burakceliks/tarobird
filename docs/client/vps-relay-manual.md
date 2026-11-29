@@ -528,7 +528,9 @@ explicitly pass `--tcp-only` for a TCP deployment. For UDP, add
 to check the selected mode and ports. The installer adds IPv4 UDP on the shared
 tunnel port. Open **UDP on that same port** in the cloud security group. Per-host
 HTTPS and the existing tunnel still use TCP. Compatible endpoints can negotiate
-UDP at 720p/1080p. 2K and Up to 3K currently use TCP. Retain existing relay settings
+UDP at 720p/1080p. 2K and Up to 3K also use UDP when the Host, capture App
+and viewer support HD UDP and deliver full-size media. Their fallback is
+H.264/TCP. Retain existing relay settings
 when adding another host.
 
 On a shared VPS, use the existing service and upgrade procedure. In the relay

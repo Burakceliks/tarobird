@@ -31,13 +31,20 @@ export class ScreenRtcReceiver {
   private attempt?: Attempt;
   private statsTimer?: ReturnType<typeof setInterval>;
   private started = false;
+  private requiredSize?: { width: number; height: number };
 
   constructor(private readonly join: ScreenJoin, private readonly signaler: ScreenRtcSignaling,
     private readonly onDraw: (value: RtcDraw) => void, private readonly onReceipt: (stamp: ScreenRtcFrame) => void,
     private readonly onStats: (value: RtcStats) => void, private readonly onFallback: () => void) {}
 
-  start(): void {
+  start(tcpSize?: { width: number; height: number }): void {
     if (this.started || this.life.signal.aborted) return;
+    // The authenticated TCP stream establishes the expected physical size.
+    // Do not promote a scaled-down HD frame.
+    if (screenQualityProfile(this.join.quality).h264Only) {
+      if (!tcpSize) return;
+      this.requiredSize = { width: tcpSize.width, height: tcpSize.height };
+    }
     this.started = true;
     void this.run();
   }
@@ -120,7 +127,11 @@ export class ScreenRtcReceiver {
     const next: VideoFrameRequestCallback = (_now, meta) => {
       if (this.attempt !== a) return;
       a.callback = video.requestVideoFrameCallback(next);
-      if (!a.route || !Number.isInteger(meta.rtpTimestamp) || !this.sizeValid(meta.width, meta.height)) return;
+      if (!a.route || !Number.isInteger(meta.rtpTimestamp)) return;
+      if (!this.sizeValid(meta.width, meta.height)) {
+        if (a.painted && this.requiredSize) void this.retire(a);
+        return;
+      }
       const timestamp = meta.rtpTimestamp!;
       a.lastPicture = { timestamp, width: meta.width, height: meta.height };
       const stamp = a.stamps.get(timestamp);
@@ -157,6 +168,7 @@ export class ScreenRtcReceiver {
   }
 
   private sizeValid(width: number, height: number) {
+    if (this.requiredSize) return width === this.requiredSize.width && height === this.requiredSize.height;
     const display = this.join.session.display, quality = screenQualityProfile(this.join.quality);
     return width > 0 && height > 0 && Math.max(width, height) <= quality.longEdge && width * height <= quality.area
       && Math.abs(width / height - display.width / display.height) <= .03;

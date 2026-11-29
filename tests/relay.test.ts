@@ -638,7 +638,8 @@ printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revi
     const humanPlan = (await cli(false, "--dry-run", "--human", ...enableUdp)).stdout;
     expect(humanPlan).toContain("Per-host HTTPS (TCP): 443, 8444");
     expect(humanPlan).toContain(`Shared tunnel: TCP ${tunnelPort}, screen UDP ${tunnelPort}`);
-    expect(humanPlan).toContain("2K and Up to 3K currently use TCP");
+    expect(humanPlan).toContain("2K and Up to 3K require HD UDP support");
+    expect(humanPlan).toContain("H.264/TCP fallback");
     await expect(cli(false, "--dry-run", "--screen-udp", "invalid")).rejects.toMatchObject({ code: 1 });
     await expect(cli(false, "--json", ...enableUdp)).rejects.toMatchObject({ stdout: "", stderr: expect.stringContaining("SSH relay operation failed") });
     const human = (await cli(true, "--human", ...enableUdp)).stdout;
