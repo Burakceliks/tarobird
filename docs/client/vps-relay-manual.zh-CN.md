@@ -305,6 +305,31 @@ curl --fail --max-time 5 http://127.0.0.1:19878/health
 VPS 的 7443。公网 IPv4 入口需要当前中转程序支持无 SNI 连接，不能因为手机是最新版
 就部署旧中转程序。
 
+### 为现有中继添加健康守护
+
+从现有服务和配置确认确切的 systemd 服务名及 IPv4 回环 `healthPort`，再用当前 CLI
+添加独立定时器。部署命令保留中继服务、端口、证书和配对。以下别名和端口仅为示例。
+
+```sh
+tarobird hub relay watchdog --host my-vps --unit tarobot-relay.service --health-port 19878 --dry-run
+tarobird hub relay watchdog --host my-vps --unit tarobot-relay.service --health-port 19878
+```
+
+`--dry-run` 无需 SSH，会列出新定时器和检查服务的名称。正式应用要求 VPS 有
+systemd、`flock`、`ss` 和 `curl`，SSH 主机密钥已核验，且有 root 或免密 sudo。
+只有已启用、正在运行且主进程确实持有该健康监听的中继才能添加。自定义名称和
+`relay@office.service` 之类的具体实例需逐一指定，各用现有的独立端口。主进程须
+直接运行 `node /绝对路径/relay.mjs --config /绝对路径/relay.json`（也支持
+`relay-runtime.mjs`）。服务别名、包装器占用主 PID、监听缺失或不在回环时，先由
+管理员核对。若已有自定义守护，也请先检查。`tarocub-relay.service` 走
+[标准安装器的升级路径](relay-deployment.md#relay-process-recovery)。
+同一中继进程服务多台主机时只需一个定时器，恢复该进程会让它持有的各条隧道重连。
+
+同次服务启动连续三次本地探测失败才尝试一次重启，恢复健康后才重新开始计数。
+电脑暂时离线、UDP 不可用或主动停止中继均不会触发恢复。维护时先停定时器和检查
+服务，确认回环恢复后再启动定时器。长期停用可禁用定时器并停止两者；重复运行添加
+命令会保留已安装定时器的启停状态。
+
 ## 5. 追加原 Hub 配置（电脑）
 
 备份 `config.json`，保留原来的 `host`、`port`、`instancePort`、局域网／Tailscale

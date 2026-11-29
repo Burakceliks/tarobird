@@ -101,7 +101,7 @@ export async function runHubMaintenanceTick(maintenance: HubMaintenance, schedul
 }
 
 export async function runHubCli(argv: string[]): Promise<void> {
-  if (argv[0] === "relay" && (argv[1] === "deploy" || argv[1] === "status" && argv.some((arg) => arg === "--host" || arg.startsWith("--host=")))) { const { runRelayDeploymentCli } = await import("../relay/deploy-cli.js"); await runRelayDeploymentCli(argv.slice(1)); return; }
+  if (argv[0] === "relay" && (argv[1] === "deploy" || argv[1] === "watchdog" || argv[1] === "status" && argv.some((arg) => arg === "--host" || arg.startsWith("--host=")))) { const { runRelayDeploymentCli } = await import("../relay/deploy-cli.js"); await runRelayDeploymentCli(argv.slice(1)); return; }
   const args = parseArgs({ args: argv, allowPositionals: true, options: { "state-dir": { type: "string" }, port: { type: "string" }, host: { type: "string" }, "key-file": { type: "string" }, name: { type: "string" }, full: { type: "boolean" }, help: { type: "boolean", short: "h" } } });
   const [command, subcommand, argument] = args.positionals; const directory = path.resolve(args.values["state-dir"] ?? defaultHubDirectory());
   if (command && !args.values.help) await guardHostDirectory(directory, command === "service" && ["stop", "installer-stop", "status", "logs"].includes(subcommand ?? "") || command === "relay" && subcommand === "status");

@@ -125,6 +125,29 @@ operator inspection. Only a successful systemd check plus health response produc
 the deployment receipt. `connected: false` means the relay process is healthy but
 the Mac has not established its tunnel; it does not claim end-to-end connectivity.
 
+### Relay process recovery
+
+The dedicated installer manages `tarocub-relay-health.timer` for
+`tarocub-relay.service`. Apply with the existing deployment file and
+certificates to update this watchdog in place. Updating only its files does not
+restart the relay. An existing timer's enablement and running state are
+preserved. A missing timer is installed and started.
+
+The watchdog verifies that the active, enabled relay process owns its configured
+IPv4 loopback health listener. Three consecutive failed probes of the same
+service invocation can queue one restart. It rearms after a successful local
+health response. A disconnected Host or unavailable screen UDP does not trigger
+recovery. If the listener or process ownership cannot be verified, inspect the
+instance instead of relying on automatic recovery.
+
+For maintenance, stop both `tarocub-relay-health.timer` and
+`tarocub-relay-health.service`. Start the timer again when maintenance is
+complete and the local relay responds.
+
+For an existing manual `tarobot-relay.service` or a separately named instance,
+use [the per-instance watchdog](vps-relay-manual.md#add-a-watchdog-to-an-existing-relay).
+That command does not run the dedicated deployer.
+
 This is a **dedicated VPS** installer: its own nftables table drops other new
 inbound traffic while allowing the current SSH server port, public/tunnel ports,
 established connections, loopback, ICMP and the Tailscale interface. It never

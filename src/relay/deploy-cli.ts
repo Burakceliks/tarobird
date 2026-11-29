@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { probeScreenUdp } from "./screen-udp-probe.js";
 import { defaultHubDirectory } from "../hub/config.js";
-import { deployRelayWithReceipt, inspectRemoteRelay, prepareRelayDeployment, readInstalledScreenTransport, validateSshHost } from "./deploy.js";
+import { deployRelayWithReceipt, inspectRemoteRelay, prepareRelayDeployment, readInstalledScreenTransport, runRelaySsh, validateSshHost } from "./deploy.js";
+import { prepareRelayWatchdogInstall } from "./watchdog.js";
 
 const verifyScreenMedia = "On the controlled computer, enable Screen control → UDP boost (experimental). In an authorized viewer, open … → Performance overlay → Active route and look for UDP · VPS relay while frames render.";
 const viewerEntry = "Viewers keep their existing HTTPS address and pairing on upgrade. New viewers enter only the Host HTTPS address. UDP setup belongs to the server administrator.";
@@ -72,6 +73,8 @@ export async function runRelayDeploymentCli(argv: string[]): Promise<void> {
       host: { type: "string" },
       config: { type: "string" },
       "state-dir": { type: "string" },
+      unit: { type: "string" },
+      "health-port": { type: "string" },
       "dry-run": { type: "boolean" },
       "screen-udp": { type: "string" },
       "tcp-only": { type: "boolean" },
@@ -84,6 +87,7 @@ export async function runRelayDeploymentCli(argv: string[]): Promise<void> {
   if (args.values.help || !args.values.host) {
     console.log(`hub relay deploy --host <SSH alias> [--config <relay-deploy.json>] [--tcp-only | --screen-udp <public IPv4>] [--dry-run] [--human | --json]
 hub relay status --host <SSH alias>
+hub relay watchdog --host <SSH alias> --unit <existing relay.service> --health-port <existing loopback port> [--dry-run]
 Dedicated Debian/Ubuntu VPS with systemd; known SSH host and root/passwordless sudo required.
 Dry run validates inputs without connecting to SSH and prints JSON by default. Use --human for a readable plan or receipt, or --json for a single JSON document on apply.
 Without a saved choice or transport flag, apply checks the VPS before prompting for a fresh interactive install.
@@ -91,6 +95,23 @@ Without a saved choice or transport flag, apply checks the VPS before prompting 
 ${screenChoices}`);
     return;
   }
+  if (command === "watchdog") {
+    const { host, unit, "health-port": port, "dry-run": dryRun } = args.values;
+    if (!unit || !port || !/^\d{1,5}$/.test(port)) throw new Error("Specify --unit and --health-port for the existing relay");
+    validateSshHost(host);
+    const plan = prepareRelayWatchdogInstall(unit, Number(port));
+    if (dryRun) {
+      console.log(JSON.stringify({ unit, healthPort: Number(port), timer: plan.timer, check: plan.check }, null, 2));
+      return;
+    }
+    const script = 'if test "$(id -u)" = 0; then sh -s; else sudo -n sh -s; fi';
+    const result = (await runRelaySsh(host, script, plan.script)).trim().split("\n").at(-1);
+    if (result === `TAROBIRD_WATCHDOG ${plan.timer} enabled`) console.log(`Enabled ${plan.timer} for ${unit}.`);
+    else if (result === `TAROBIRD_WATCHDOG ${plan.timer} already-installed`) console.log(`${plan.timer} is already installed. Its enablement was preserved.`);
+    else throw new Error("The watchdog installer returned no verified receipt");
+    return;
+  }
+  if (args.values.unit || args.values["health-port"]) throw new Error("--unit and --health-port apply to relay watchdog");
   if (command === "status") { console.log(JSON.stringify(await inspectRemoteRelay(args.values.host), null, 2)); return; }
   if (command !== "deploy") throw new Error("Unknown relay deployment command");
   const { host, human, json } = args.values;
