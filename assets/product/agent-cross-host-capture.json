@@ -1,21 +1,21 @@
 {
   "clientVersion": "1.7.0",
-  "sourceRevision": "7bd0ee3aef58a8eb93941a153a26b8ce0e2ef6d5",
+  "sourceRevision": "e3cd3cd68456dcdc78d76268b2a67ab8ada8501e",
   "sourceDirty": true,
   "clientEntry": {
     "file": "assets/index-CtIkm6k5.js",
     "sha256": "9ced2f6b289513cdc71b3de1a2ce900528fcb7c3efa9d2d42fa9b1b671603bb4",
     "indexSha256": "db3c2af5cbc6050910bb7c3326dbfa460c047c8e8d35478f0c2898c90af0ce41"
   },
-  "captured": "2026-11-29T15:12:51.244Z",
+  "captured": "2026-11-29T15:45:18.162Z",
   "source": "Built shared desktop client paired to the disposable \"Studio Mac\" Hub. A second disposable Hub, \"Build PC\", is registered as its cross-host group peer through the test-fixture peer registration the App’s e2e tests use (loopback, no private-network routing), and grants Studio Mac’s groups access to two of its Bots. The group uses parallel replies; the question is typed and sent in the real composer and delivered to both Hosts by the Hubs. Bot replies are published through each Hub’s store; Build PC’s replies return through its real group-mail reply forwarding. No model runs.",
   "animations": [
     {
       "file": "agent-cross-host-demo-zh.gif",
       "frames": 55,
-      "duration": 11.003,
-      "bytes": 255907,
-      "sha256": "cfdd848e16816258219c4c68e0a4f36c07005026e6289070ccc7b88334799337",
+      "duration": 10.99,
+      "bytes": 261247,
+      "sha256": "5d0aec5afd67c34ac419934c65d77f8c2db445661837103f29d9cbaa1ce3aad8",
       "locale": "zh",
       "viewport": {
         "width": 1180,
@@ -37,17 +37,17 @@
         {
           "host": "工作室 Mac",
           "bot": "研究 Bot",
-          "avatar": "cream-bunny"
+          "avatar": "mini-octopus"
         },
         {
           "host": "构建 PC",
           "bot": "构建与测试",
-          "avatar": "mini-matcha"
+          "avatar": "cream-bunny"
         },
         {
           "host": "构建 PC",
           "bot": "代码审阅",
-          "avatar": "mini-clownfish"
+          "avatar": "blue-cloud"
         }
       ],
       "palette": "mono",
@@ -83,9 +83,9 @@
       ],
       "visibleAvatars": [
         "pastel-fox",
+        "mini-octopus",
         "cream-bunny",
-        "mint-sprout",
-        "gold-star"
+        "blue-cloud"
       ],
       "forwardedReplies": 2,
       "actions": [
@@ -99,10 +99,10 @@
     },
     {
       "file": "agent-cross-host-demo-en.gif",
-      "frames": 59,
-      "duration": 11.789,
-      "bytes": 288687,
-      "sha256": "6d80bb4517770d0ee8cf41a7f35638338831a4fafbbdbd6c616c09783357f8aa",
+      "frames": 58,
+      "duration": 11.674,
+      "bytes": 277694,
+      "sha256": "a841ebda93922aed3007acf2e6115e643acfac015fece0aff2f2cc50a5110c5d",
       "locale": "en",
       "viewport": {
         "width": 1180,
@@ -124,17 +124,17 @@
         {
           "host": "Studio Mac",
           "bot": "Research Bot",
-          "avatar": "cream-bunny"
+          "avatar": "mini-octopus"
         },
         {
           "host": "Build PC",
           "bot": "Build & test",
-          "avatar": "mini-matcha"
+          "avatar": "cream-bunny"
         },
         {
           "host": "Build PC",
           "bot": "Code review",
-          "avatar": "mini-clownfish"
+          "avatar": "blue-cloud"
         }
       ],
       "palette": "mono",
@@ -170,9 +170,9 @@
       ],
       "visibleAvatars": [
         "pastel-fox",
+        "mini-octopus",
         "cream-bunny",
-        "mint-sprout",
-        "gold-star"
+        "blue-cloud"
       ],
       "forwardedReplies": 2,
       "actions": [
@@ -187,9 +187,9 @@
     {
       "file": "agent-cross-host-demo-ja.gif",
       "frames": 56,
-      "duration": 11.313,
-      "bytes": 278750,
-      "sha256": "709b35da8635cc492d6a85fcbad67a572747684038b3c331d0aab0a06c667dce",
+      "duration": 11.306,
+      "bytes": 285615,
+      "sha256": "dcc590b047fa05f1d6130b6c9fe171ef4e512eaadfa8e0945a40360d0b45bdfb",
       "locale": "ja",
       "viewport": {
         "width": 1180,
@@ -211,17 +211,17 @@
         {
           "host": "スタジオ Mac",
           "bot": "リサーチ Bot",
-          "avatar": "cream-bunny"
+          "avatar": "mini-octopus"
         },
         {
           "host": "ビルド PC",
           "bot": "ビルドとテスト",
-          "avatar": "mini-matcha"
+          "avatar": "cream-bunny"
         },
         {
           "host": "ビルド PC",
           "bot": "コードレビュー",
-          "avatar": "mini-clownfish"
+          "avatar": "blue-cloud"
         }
       ],
       "palette": "mono",
@@ -257,9 +257,9 @@
       ],
       "visibleAvatars": [
         "pastel-fox",
+        "mini-octopus",
         "cream-bunny",
-        "mint-sprout",
-        "gold-star"
+        "blue-cloud"
       ],
       "forwardedReplies": 2,
       "actions": [

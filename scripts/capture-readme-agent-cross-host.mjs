@@ -25,6 +25,10 @@ const provenance = await captureProvenance(root);
 // [role, engine, model]: two Bots on each computer, with the README demo avatars.
 const studioBots = [['codex', 'codex', 'gpt-6-astra'], ['kimi', 'kimi', 'kimi-code/k3']];
 const buildBots = [['gemini', 'antigravity', 'gemini-3.8-flash-high'], ['agy', 'antigravity', 'gemini-4-argon']];
+// A forwarded remote reply shows the portrait derived from its Bot ID, so the Build PC Bots use IDs whose derived
+// portrait is the one they are given at home (owner-approved presets); the local Research Bot takes another approved one.
+const botIdOf = { codex: 'demo-codex', kimi: 'demo-kimi', gemini: 'demo-build-18', agy: 'demo-review-12' };
+const avatarOf = { codex: readmeAvatars.codex, kimi: 'mini-octopus', gemini: 'cream-bunny', agy: 'blue-cloud' };
 const copy = {
   zh: { studio: '工作室 Mac', build: '构建 PC', group: '1.7.0 发布检查', names: { codex: '统筹助手', kimi: '研究 Bot', gemini: '构建与测试', agy: '代码审阅' },
     question: '1.7.0 可以发布了吗？请各自从自己负责的部分说一句。',
@@ -53,20 +57,20 @@ try {
       await studio.profile.update({ name: data.studio, revision: (await studio.profile.read()).revision });
       await build.profile.update({ name: data.build, revision: (await build.profile.read()).revision });
       for (const [hub, bots] of [[studio, studioBots], [build, buildBots]]) for (const [role, engine, model] of bots) {
-        await hub.store.db.run('INSERT INTO bots(id,name,secret_hash,engine,model,online) VALUES(?,?,?,?,?,1)', [`demo-${role}`, data.names[role], 'demo-only', engine, model]);
-        await hub.store.db.run('INSERT INTO meta(key,value) VALUES(?,?)', [BOT_AVATAR_DEFAULT_PREFIX + `demo-${role}`, readmeAvatars[role]]);
+        await hub.store.db.run('INSERT INTO bots(id,name,secret_hash,engine,model,online) VALUES(?,?,?,?,?,1)', [botIdOf[role], data.names[role], 'demo-only', engine, model]);
+        await hub.store.db.run('INSERT INTO meta(key,value) VALUES(?,?)', [BOT_AVATAR_DEFAULT_PREFIX + botIdOf[role], avatarOf[role]]);
       }
       // Each Host knows the other as a group peer; Build PC lets Studio Mac's groups reach its two Bots.
       const studioId = messageHostId(studio.auth.publicKey), buildId = messageHostId(build.auth.publicKey);
       studio.crossHostGroups.registerPeer({ hostId: buildId, hostName: data.build, publicKey: build.auth.publicKey, url: build.url });
       build.crossHostGroups.registerPeer({ hostId: studioId, hostName: data.studio, publicKey: studio.auth.publicKey, url: studio.url });
-      for (const [role] of buildBots) await build.crossHostGroups.grantPeerBot(studio.auth.publicKey, `demo-${role}`);
-      const localIds = studioBots.map(([role]) => `demo-${role}`);
+      for (const [role] of buildBots) await build.crossHostGroups.grantPeerBot(studio.auth.publicKey, botIdOf[role]);
+      const localIds = studioBots.map(([role]) => botIdOf[role]);
       const group = await studio.store.createConversation('owner', localIds, data.group, 'demo-release-check', { type: 'group' });
       const settings = await studio.store.groupSettings('owner', group.id);
       await studio.store.updateGroup('owner', group.id, { title: group.title, expectedTitle: group.title, botIds: localIds, expectedBotIds: localIds, expectedRevision: settings.revision, policy: { mode: 'parallel', botOrder: localIds, maxRounds: 2 } });
       const members = [];
-      for (const [role] of buildBots) members.push(await studio.crossHostGroups.addMember('owner', group.id, { hostId: buildId, botId: `demo-${role}` }));
+      for (const [role] of buildBots) members.push(await studio.crossHostGroups.addMember('owner', group.id, { hostId: buildId, botId: botIdOf[role] }));
 
       await page.goto(studio.url);
       await page.getByLabel(anyReadmeLabel('主机名称')).fill(data.studio);
@@ -99,16 +103,16 @@ try {
         await expect.poll(async () => (await studio.crossHostGroups.getState('owner', group.id, false)).questions.map(q => q.status), { timeout: 20_000 }).toEqual(['delivered', 'delivered']);
         question = (await studio.store.db.get("SELECT id FROM messages WHERE conversation_id=? AND author_type='user' ORDER BY created_at DESC LIMIT 1", [group.id])).id;
         inbox = await build.store.db.all('SELECT request_id, delivered_message_id, bot_id, session_id FROM group_mail_inbox ORDER BY received_at');
-        expect(inbox.map(row => row.bot_id).sort()).toEqual(buildBots.map(([role]) => `demo-${role}`).sort());
+        expect(inbox.map(row => row.bot_id).sort()).toEqual(buildBots.map(([role]) => botIdOf[role]).sort());
         await page.waitForTimeout(1300);
         // Replies arrive one by one: Studio Mac's own Bots answer here; Build PC's answer on Build PC and are forwarded back.
         const local = async role => {
-          await studio.store.publishBotMessage(`demo-${role}`, { conversationId: group.id, replyTo: question, status: 'complete', blocks: [{ type: 'text', text: data.replies[role] }] });
-          await accepted(studio, question, `demo-${role}`);
+          await studio.store.publishBotMessage(botIdOf[role], { conversationId: group.id, replyTo: question, status: 'complete', blocks: [{ type: 'text', text: data.replies[role] }] });
+          await accepted(studio, question, botIdOf[role]);
           await expect(main.getByText(data.replies[role], { exact: true })).toBeVisible();
         };
         const remote = async role => {
-          const row = inbox.find(item => item.bot_id === `demo-${role}`);
+          const row = inbox.find(item => item.bot_id === botIdOf[role]);
           await build.store.publishBotMessage(row.bot_id, { conversationId: row.session_id, replyTo: row.delivered_message_id, status: 'complete', blocks: [{ type: 'text', text: data.replies[role] }] });
           await accepted(build, row.delivered_message_id, row.bot_id);
           await build.crossHostGroups.onBotTurnSettled(row.bot_id, row.delivered_message_id);
@@ -129,7 +133,7 @@ try {
       expect((await studio.crossHostGroups.getState('owner', group.id, false)).questions.every(q => q.answerMessageId)).toBe(true);
       expect(errors).toEqual([]);
       expect(await page.evaluate(() => document.body.innerText)).not.toContain(os.hostname().split('.')[0]);
-      animations.push({ ...motion, locale, viewport: page.viewportSize(), scale: 1.5, kind: 'cross-host-group', mode: 'parallel', hosts: [data.studio, data.build], members: [...studioBots.map(([role]) => ({ host: data.studio, bot: data.names[role], avatar: readmeAvatars[role] })), ...buildBots.map(([role]) => ({ host: data.build, bot: data.names[role], avatar: readmeAvatars[role] }))],
+      animations.push({ ...motion, locale, viewport: page.viewportSize(), scale: 1.5, kind: 'cross-host-group', mode: 'parallel', hosts: [data.studio, data.build], members: [...studioBots.map(([role]) => ({ host: data.studio, bot: data.names[role], avatar: avatarOf[role] })), ...buildBots.map(([role]) => ({ host: data.build, bot: data.names[role], avatar: avatarOf[role] }))],
         ...await readmeAppearance(page), visibleAvatars: await visibleReadmeAvatars(page), forwardedReplies: 2, actions: ['Conversation details open with the member list', 'Type the question in the composer and send', `${data.names.kimi} replies (${data.studio})`, `${data.names.gemini} replies (${data.build}, forwarded)`, `${data.names.agy} replies (${data.build}, forwarded)`, `${data.names.codex} replies (${data.studio})`] });
       console.log(`Captured ${motion.file} (${(motion.bytes / 1048576).toFixed(2)} MiB, ${motion.duration.toFixed(1)} s, ${motion.frames} frames)`);
     } catch (error) {
