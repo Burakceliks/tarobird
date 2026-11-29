@@ -993,6 +993,11 @@ function parseKimiWireRecord(line: string): Record<string, unknown> | undefined 
   }
 }
 
+function kimiWireTurnId(value: unknown): string | undefined {
+  // A prompt uses a numeric ID; a loop event carries the same ID as text.
+  return typeof value === "number" || typeof value === "string" ? String(value) : undefined;
+}
+
 /** Confirm a checklist written by a main-agent review of a process descended
  * from this exact user turn. The store is session-wide; an intervening user
  * turn breaks ownership even when the process still belongs to the old turn. */
@@ -1006,32 +1011,48 @@ async function readKimiContinuationPlans(
 ): Promise<RunPlanItem[][]> {
   for (const wirePath of await listKimiSessionWirePaths(engineHomePath, sessionId)) {
     if (path.basename(path.dirname(wirePath)) !== "main") continue;
+    const ownedTurns = new Set<string>();
     const tasks = new Set<string>();
+    const toolTurns = new Map<string, string | undefined>();
     let activeTurn: string | undefined;
-    let owned = false;
     let target = false;
     let snapshots: RunPlanItem[][] = [];
     for (const line of await readKimiWireTailLines(wirePath, MAX_KIMI_PLAN_WIRE_BYTES)) {
-      if (!/"(?:turn\.prompt|turn\.ended|task\.started|tools\.update_store)"/.test(line)) continue;
+      if (!/"(?:turn\.prompt|turn\.ended|task\.started|tool\.call|tools\.update_store)"/.test(line)) continue;
       const record = parseKimiWireRecord(line);
       if (record?.agentId !== "main") continue;
       if (record.type === "turn.prompt") {
         const origin = record.origin as { kind?: unknown; taskId?: unknown } | undefined;
-        activeTurn = String(record.turnId ?? "");
+        activeTurn = kimiWireTurnId(record.turnId);
+        let owned: boolean;
         if (origin?.kind === "user") {
+          ownedTurns.clear();
           tasks.clear();
+          toolTurns.clear();
           owned = activeTurn === ownerTurnId;
         } else {
           owned = origin?.kind === "task" && typeof origin.taskId === "string" && tasks.has(origin.taskId);
         }
+        if (owned && activeTurn) ownedTurns.add(activeTurn);
         target = owned && activeTurn === reviewTurnId && origin?.taskId === taskId;
         snapshots = [];
-      } else if (record.type === "turn.ended" && String(record.turnId ?? "") === activeTurn) {
+      } else if (record.type === "turn.ended" && kimiWireTurnId(record.turnId) === activeTurn) {
         if (target) return snapshots;
-        owned = false;
-      } else if (owned && record.type === "task.started") {
-        const info = record.info as { kind?: unknown; detached?: unknown; taskId?: unknown } | undefined;
-        if (info?.kind === "process" && info.detached === true && typeof info.taskId === "string") tasks.add(info.taskId);
+      } else if (record.type === "context.append_loop_event") {
+        const event = record.event as { type?: unknown; toolCallId?: unknown; turnId?: unknown } | undefined;
+        if (event?.type !== "tool.call" || typeof event.toolCallId !== "string") continue;
+        const turnId = kimiWireTurnId(event.turnId);
+        if (!turnId) continue;
+        if (!toolTurns.has(event.toolCallId)) toolTurns.set(event.toolCallId, turnId);
+        // Conflicting call IDs cannot establish a parent.
+        else if (toolTurns.get(event.toolCallId) !== turnId) toolTurns.set(event.toolCallId, undefined);
+      } else if (record.type === "task.started") {
+        const info = record.info as { kind?: unknown; detached?: unknown; taskId?: unknown; parentToolCallId?: unknown } | undefined;
+        if (info?.kind !== "process" || info.detached !== true || typeof info.taskId !== "string"
+          || typeof info.parentToolCallId !== "string") continue;
+        // A detached start can reach the wire after its launching turn ends.
+        const parentTurn = toolTurns.get(info.parentToolCallId);
+        if (parentTurn && ownedTurns.has(parentTurn)) tasks.add(info.taskId);
       } else if (target && record.type === "tools.update_store" && record.key === "todo") {
         if (!Array.isArray(record.value)) continue;
         const items = record.value.flatMap((row: unknown): RunPlanItem[] => {
