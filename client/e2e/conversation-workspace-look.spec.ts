@@ -320,6 +320,10 @@ test("a turn's changes are listed by file name with baseline-aligned green and r
     expect(Math.abs(countsMetrics.spans[0]!.height - countsMetrics.spans[1]!.height)).toBeLessThan(0.5);
     expect(Math.abs(countsMetrics.spans[0]!.textBottom - countsMetrics.spans[1]!.textBottom)).toBeLessThan(0.5);
     expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    // Each file's counts end where the totals end: the totals' chevron column is kept free on every file line.
+    const ends = await row.evaluate(node => [...node.querySelectorAll(".workspace-diff-summary-counts, .workspace-diff-counts")].map(counts => Math.round(counts.getBoundingClientRect().right)));
+    expect(ends).toHaveLength(3);
+    expect(Math.max(...ends) - Math.min(...ends)).toBeLessThanOrEqual(1);
     // On the reply itself the entry carries no counts and no names.
     const reply = page.locator(".host-workspace:not([hidden])").getByRole("region", { name: "运行回复", exact: true });
     await expect(reply.getByRole("button", { name: "本轮改动", exact: true })).toBeVisible();
