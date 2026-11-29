@@ -481,14 +481,17 @@ VPS 的带宽和这一个中转程序；有人用未认证的连接大量占用�
 ## 可选的远程屏幕 UDP 加速
 
 新建中转可选 **仅 TCP（默认）** 或 **TCP + 实验性屏幕 UDP**。仅 TCP 可照常连接和传屏。
-真人在终端直接执行专用 VPS 安装命令时，若未指定方式，脚本会在连接 SSH 前询问。
-按 1 或回车选 TCP，按 2 后填写有效的 VPS 公网 IPv4，按 q 取消。
-已有 UDP 配置会沿用。自动化仍可省略 UDP 配置来使用 TCP，也可显式传 `--tcp-only`。
-选择 UDP 时，使用支持此功能的中继、主机和查看器。专用 VPS 可在 `hub relay deploy`
-后加 `--screen-udp <VPS 公网 IPv4>`。先用 `--dry-run --human` 核对所选模式及端口。
+若未传传输旗标且部署文件未指定模式，正式应用先通过只读 SSH 检测 VPS，再沿用已有
+TCP 或 UDP 偏好。只有首次交互安装才会询问。按 1 或回车选 TCP，按 2 后填写
+VPS 公网 IPv4，按 q 取消。首次非交互安装默认走 TCP；如要明确选 TCP，在省略
+`relay.screenUdp` 的部署文件上使用 `--tcp-only`。选择 UDP 时，专用 VPS 可在
+`hub relay deploy` 后加 `--screen-udp <VPS 公网 IPv4>`。
+`--dry-run --human` 仅查看本地方案及端口，无法确认 VPS 上已安装的偏好。
 部署工具会为共享隧道端口添加 IPv4 UDP 防火墙规则。云安全组也要放行**同一端口的
-UDP 入站**。各主机的 HTTPS 入口和原隧道继续使用 TCP。兼容的两端可在 720p/1080p
-协商 UDP，2K/最高 3K 当前走 TCP。已有中转沿用现有配置。
+UDP 入站**。查看器沿用原 HTTPS 入口和配对。各画质共用默认关闭的
+**UDP 加速（实验性）**复选框。兼容的两端可在 720p/1080p 协商 UDP。2K 和最高 3K
+还要求主机和查看器都支持高清 UDP（[#307](https://github.com/cloveric/tarobird/pull/307)），
+能力不足或 UDP 失败时继续使用 H.264/TCP。
 
 共享 VPS 沿用现有服务和升级流程。在中继运行时配置中添加
 `"screenUdp": { "address": "<VPS 公网 IPv4>" }`。只开一台主机试点时，在这个对象中

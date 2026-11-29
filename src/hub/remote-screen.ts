@@ -95,20 +95,21 @@ export class HubRemoteScreen {
     const visible = [...this.sessions.values()].filter(s => (canManage || s.auth.deviceId === device.id) && s.media);
     // The Hub can confirm media receipts but cannot inspect the selected pair.
     // Phase 1 clients opt into UDP settings only and parse the old route enum.
-    const active = viewer.rtc && visible.some(s => s.rtc && this.rtcPlaying(s.rtc));
-    const relaySelection = canManage && viewer.udpRelaySelection && udpEnabled
-      ? visible.find(s => s.relayFailure === "ambiguous" || s.relayFailure === "explicit_unavailable")?.relayFailure
-        ?? visible.find(s => s.rtc?.relay?.selection && this.rtcPlaying(s.rtc))?.rtc?.relay?.selection?.mode
-        ?? visible.find(s => s.relayFailure)?.relayFailure
+    const playing = viewer.rtc ? visible.find(s => s.rtc && this.rtcPlaying(s.rtc)) : undefined;
+    const showSelection = canManage && viewer.udpRelaySelection && udpEnabled;
+    const failed = showSelection && !playing
+      ? visible.find(s => s.relayFailure === "ambiguous" || s.relayFailure === "explicit_unavailable")
+        ?? visible.find(s => s.relayFailure)
       : undefined;
-    const route = visible.find(s => s.auth.deviceId === device.id)?.route ?? viewer.route ?? "tcp_default";
+    const relaySelection = showSelection ? playing?.rtc?.relay?.selection?.mode ?? failed?.relayFailure : undefined;
+    const route = (playing ?? failed ?? visible.find(s => s.auth.deviceId === device.id))?.route ?? viewer.route ?? "tcp_default";
     return { supported: true, enabled: policy.enabled, canManage, permission,
       ...(visiblePolicy ? { policy: visiblePolicy, devices } : {}),
       desktop: (canManage || policy.enabled && permission !== "none") && this.desktop && this.readableBy(viewer) ? structuredClone(this.desktop) : null,
       sessions: [...this.sessions.values()].filter(s => canManage || s.auth.deviceId === device.id).map(s => structuredClone(s.value)), serverTime: this.now(),
       ...(viewer.udpStatus ? {
         udpStatus: udpEnabled
-          ? active
+          ? playing
             ? { enabled: true, state: "connected" as const, route: "udp_connected" as const, tcpRoute: route, ...(relaySelection ? { relaySelection } : {}) }
             : { enabled: true, state: "fallback_tcp" as const, route, reasonCode: !visible.length || this.serviceFeatures.has(SCREEN_RTC_FEATURE) && visible.some(s => s.rtcAllowed || screenQualityProfile(s.quality).h264Only)
               ? "udp_transport_unavailable" as const : "peer_unsupported" as const, ...(relaySelection ? { relaySelection } : {}) }

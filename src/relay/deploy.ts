@@ -43,6 +43,34 @@ const installedScreenTransportSchema = z.discriminatedUnion("installed", [
 ]);
 type InstalledScreenTransport = z.infer<typeof installedScreenTransportSchema>;
 
+function installedScreenTransportCommand(expected?: InstalledScreenTransport): string {
+  const absent = '{"installed":false}';
+  // Keep the snapshot literal and out of the process arguments.
+  const snapshot = expected ? ` verify <<'TAROBIRD_SCREEN_TRANSPORT'
+${JSON.stringify(expected)}
+TAROBIRD_SCREEN_TRANSPORT` : "";
+  const readAbsent = expected ? (expected.installed ? "false" : ":") : `printf '%s\\n' '${absent}'`;
+  return `if test ! -e ${root}/current && test ! -L ${root}/current; then
+  ${readAbsent}
+else
+  ${root}/current/node -e '
+    try {
+      const { readFileSync } = require("node:fs");
+      const config = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error();
+      const actual = { installed: true, screenUdp: config.screenUdp ?? null };
+      if (process.argv[2] === "verify") {
+        const expected = JSON.parse(readFileSync(0, "utf8"));
+        if (!require("node:util").isDeepStrictEqual(actual, expected)) process.exitCode = 1;
+      } else console.log(JSON.stringify(actual));
+    } catch {
+      console.error("Cannot read installed screen transport");
+      process.exitCode = 1;
+    }
+  ' ${root}/current/relay.json${snapshot}
+fi`;
+}
+
 export async function prepareRelayDeployment(configFile: string, bundleFile: string, fetcher: Fetch = globalThis.fetch, options?: {
   screenUdpAddress?: string;
   tcpOnly?: boolean;
@@ -52,12 +80,15 @@ export async function prepareRelayDeployment(configFile: string, bundleFile: str
 }) {
   const config = relayDeploymentSchema.parse(JSON.parse(await readFile(configFile, "utf8")));
   const relay = config.relay;
+  const configuredUdp = relay.screenUdp;
   if (options?.tcpOnly && relay.screenUdp) throw new Error("--tcp-only conflicts with relay.screenUdp in the deployment file.");
   const explicitAddress = options?.screenUdpAddress === undefined ? undefined : z.ipv4().parse(options.screenUdpAddress);
-  const installed = relay.screenUdp || options?.tcpOnly ? undefined : await options?.readInstalledScreenTransport?.();
-  const savedUdp = relay.screenUdp ?? (installed?.installed ? installed.screenUdp ?? undefined : undefined);
+  const installed = !configuredUdp && !options?.tcpOnly && options?.readInstalledScreenTransport
+    ? installedScreenTransportSchema.parse(await options.readInstalledScreenTransport()) : undefined;
+  const savedUdp = configuredUdp ?? (installed?.installed ? installed.screenUdp ?? undefined : undefined);
   const canPrompt = !savedUdp && !installed?.installed && !options?.tcpOnly && (!installed || options?.promptForFreshInstall);
   const screenUdpAddress = explicitAddress ?? (canPrompt ? await options?.selectScreenUdpAddress?.() : undefined);
+  const screenTransportResolved = !!(configuredUdp || options?.tcpOnly || installed || screenUdpAddress);
   if (screenUdpAddress) relay.screenUdp = relayScreenUdpSchema.parse({ ...savedUdp, address: screenUdpAddress });
   else if (savedUdp) relay.screenUdp = savedUdp;
   relayServerSchema.parse(relay);
@@ -117,23 +148,32 @@ WantedBy=multi-user.target
   const firewallService = "[Unit]\nDescription=TaroBird dedicated relay firewall\nBefore=tarocub-relay.service\nAfter=network-pre.target\nWants=network-pre.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/opt/tarocub-relay/apply-firewall\n[Install]\nWantedBy=multi-user.target\n";
   // Atomic nft transaction replaces only our own table. It never flushes the host ruleset.
   const firewallApply = "#!/bin/sh\nset -eu\ntmp=$(mktemp)\ntrap 'rm -f \"$tmp\"' EXIT\nif nft list table inet tarocub_relay >/dev/null 2>&1; then echo 'delete table inet tarocub_relay' > \"$tmp\"; fi\ncat /opt/tarocub-relay/firewall.nft >> \"$tmp\"\nnft --check --file \"$tmp\"\nnft --file \"$tmp\"\n";
+  const checkInstalledTransport = installed ? `if ! (
+${installedScreenTransportCommand(installed)}
+); then
+  echo 'Installed screen transport changed or could not be verified. Review the VPS preference and rerun deployment to generate a fresh plan.' >&2
+  exit 1
+fi
+` : "";
   const script = `#!/bin/bash
 set -Eeuo pipefail
 umask 077
 test "$(id -u)" = 0 || { echo 'Root or passwordless sudo is required' >&2; exit 1; }
 command -v apt-get >/dev/null || { echo 'Supported VPS: Debian or Ubuntu with systemd' >&2; exit 1; }
+command -v flock >/dev/null || { echo 'The VPS needs flock from util-linux before deployment' >&2; exit 1; }
 ${companions.preflight}test -d /run/systemd/system || { echo 'systemd must be running' >&2; exit 1; }
 ssh_port="$TAROCUB_SSH_PORT"
 case "$ssh_port" in ''|*[!0-9]*) echo 'Cannot determine current SSH port' >&2; exit 1;; esac
 test "$ssh_port" -ge 1 && test "$ssh_port" -le 65535
-stage=$(mktemp -d)
+if ! test -d ${root}; then mkdir -p -m 0755 ${root}; fi
+exec 9>>${root}/deploy.lock
+flock -n 9 || { echo 'Another relay deployment is running' >&2; exit 1; }
+${checkInstalledTransport}stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl xz-utils nftables unattended-upgrades util-linux
-install -d -m 0755 ${root} ${root}/releases
-exec 9>${root}/deploy.lock
-flock -n 9 || { echo 'Another relay deployment is running' >&2; exit 1; }
+install -d -m 0755 ${root}/releases
 if ! id tarocub-relay >/dev/null 2>&1; then useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tarocub-relay; fi
 test "$(id -u tarocub-relay)" != 0
 test "$(getent passwd tarocub-relay | cut -d: -f6,7)" = '/nonexistent:/usr/sbin/nologin' || { echo 'Existing tarocub-relay account is not a dedicated service account' >&2; exit 1; }
@@ -258,7 +298,7 @@ cat "$stage/status.json"
 `;
   const udpCheck = relay.screenUdp ? { address: relay.screenUdp.address, port: relay.tunnelPort } : undefined;
   const screenTransport = udpCheck ? "tcp-with-experimental-screen-udp" : "tcp-only";
-  return { script, ...(udpCheck ? { udpCheck } : {}), summary: { service: "tarocub-relay", revision, serverName: relay.serverName, screenTransport, ports: { public: relay.publicPort, ...(publicPorts.length > 1 ? { additionalPublic: publicPorts.slice(1) } : {}), tunnel: relay.tunnelPort, ...(udpCheck ? { screenUdp: udpCheck.port } : {}), health: `127.0.0.1:${healthPort}`, ssh: "preserve current SSH server port" }, runtime: runtime.version, files: Object.keys(files), firewall: "dedicated VPS: allow established traffic, loopback, Tailscale, ICMP, SSH, public and tunnel ports; drop other inbound traffic", updates: config.updates ? { relay: "daily signed release feed", url: config.updates.url, minRelease: config.updates.minRelease, os: "signed distribution security updates", node: "idempotent redeploy" } : "OS security updates; relay code and Node runtime updated by idempotent redeploy", companions: companions.summary, rollback: "restore previous release, managed unit/config files, service states and firewall on failure", secrets: "only explicit tunnel and optional companion credentials are transferred; no Hub identity or Hub TLS key is read; enrollment keys are removed with the private temporary staging directory" } };
+  return { script, ...(udpCheck ? { udpCheck } : {}), summary: { service: "tarocub-relay", revision, serverName: relay.serverName, screenTransport, screenTransportResolved, ports: { public: relay.publicPort, ...(publicPorts.length > 1 ? { additionalPublic: publicPorts.slice(1) } : {}), tunnel: relay.tunnelPort, ...(udpCheck ? { screenUdp: udpCheck.port } : {}), health: `127.0.0.1:${healthPort}`, ssh: "preserve current SSH server port" }, runtime: runtime.version, files: Object.keys(files), firewall: "dedicated VPS: allow established traffic, loopback, Tailscale, ICMP, SSH, public and tunnel ports; drop other inbound traffic", updates: config.updates ? { relay: "daily signed release feed", url: config.updates.url, minRelease: config.updates.minRelease, os: "signed distribution security updates", node: "idempotent redeploy" } : "OS security updates; relay code and Node runtime updated by idempotent redeploy", companions: companions.summary, rollback: "restore previous release, managed unit/config files, service states and firewall on failure", secrets: "only explicit tunnel and optional companion credentials are transferred; no Hub identity or Hub TLS key is read; enrollment keys are removed with the private temporary staging directory" } };
 }
 export type SshRunner = (host: string, command: string, input?: string) => Promise<string>;
 export const runRelaySsh: SshRunner = (host, command, input) => new Promise((resolve, reject) => {
@@ -273,13 +313,7 @@ export const runRelaySsh: SshRunner = (host, command, input) => new Promise((res
  * Do not read or transfer its private keys. A partial installation is an error. */
 export async function readInstalledScreenTransport(host: string, runner: SshRunner = runRelaySsh): Promise<InstalledScreenTransport> {
   const command = 'if test "$(id -u)" = 0; then sh -s -- tarobird-screen-preference; else sudo -n sh -s -- tarobird-screen-preference; fi';
-  const input = `set -eu
-if test ! -e ${root}/current && test ! -L ${root}/current; then
-  printf '%s\n' '{"installed":false}'
-else
-  exec ${root}/current/node -e 'const config = JSON.parse(require("node:fs").readFileSync("${root}/current/relay.json", "utf8")); console.log(JSON.stringify({ installed: true, screenUdp: config.screenUdp ?? null }));'
-fi
-`;
+  const input = `set -eu\n${installedScreenTransportCommand()}\n`;
   return installedScreenTransportSchema.parse(JSON.parse(await runner(host, command, input)));
 }
 

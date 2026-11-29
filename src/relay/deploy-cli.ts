@@ -10,9 +10,9 @@ import { deployRelayWithReceipt, inspectRemoteRelay, prepareRelayDeployment, rea
 const verifyScreenMedia = "On the controlled computer, enable Screen control → UDP boost (experimental). In an authorized viewer, open … → Performance overlay → Active route and look for UDP · VPS relay while frames render.";
 const viewerEntry = "Viewers keep their existing HTTPS address and pairing on upgrade. New viewers enter only the Host HTTPS address. UDP setup belongs to the server administrator.";
 const screenChoices = `Screen transport for a new relay:
-  TCP only (default): use --tcp-only or omit relay.screenUdp in non-interactive use.
+  TCP only (default): used on a fresh relay. Pass --tcp-only to choose it explicitly.
   TCP + experimental screen UDP: use --screen-udp <VPS public IPv4> or relay.screenUdp.
-Apply without a flag preserves the deployment file choice or the installed preference. Dry run uses the local file without contacting the VPS.
+Apply without a flag uses the file's choice or checks the installed preference over read-only SSH. A dry run cannot resolve the installed preference.
 For screen UDP, allow IPv4 UDP on the shared tunnel port in the VPS firewall and cloud security group. Each host's HTTPS entry and the existing tunnel still use TCP.
 Every quality uses the existing UDP boost checkbox, off by default. 2K and Up to 3K require compatible HD UDP endpoints and keep H.264/TCP as fallback.
 ${viewerEntry}
@@ -86,7 +86,7 @@ export async function runRelayDeploymentCli(argv: string[]): Promise<void> {
 hub relay status --host <SSH alias>
 Dedicated Debian/Ubuntu VPS with systemd; known SSH host and root/passwordless sudo required.
 Dry run validates inputs without connecting to SSH and prints JSON by default. Use --human for a readable plan or receipt, or --json for a single JSON document on apply.
-Interactive fresh apply asks when there is no saved choice or transport flag.
+Without a saved choice or transport flag, apply checks the VPS before prompting for a fresh interactive install.
 
 ${screenChoices}`);
     return;
@@ -107,12 +107,14 @@ ${screenChoices}`);
     promptForFreshInstall: interactive,
     readInstalledScreenTransport: dryRun ? undefined : () => readInstalledScreenTransport(host),
   });
-  const { revision, ports, screenTransport } = plan.summary;
+  const { revision, ports, screenTransport, screenTransportResolved } = plan.summary;
   const udp = plan.udpCheck;
   const mode = udp ? "TCP + experimental screen UDP" : "TCP only";
   if (dryRun) {
+    const plannedTransport = screenTransportResolved ? mode
+      : "unknown offline. Apply preserves the installed VPS preference. A fresh install defaults to TCP, with a choice on an interactive terminal";
     if (human) console.log(`Relay plan for ${host} (revision ${revision})
-Planned screen transport: ${mode}.
+Planned screen transport: ${plannedTransport}.
 Per-host HTTPS (TCP): ${[ports.public, ...(ports.additionalPublic ?? [])].join(", ")}.
 Shared tunnel: TCP ${ports.tunnel}${udp ? `, screen UDP ${udp.port}` : ""}.
 

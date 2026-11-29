@@ -435,9 +435,17 @@ test("automatic screen fallback stays unambiguous, pinned, and bound to the onli
       expect(await fleet.screenUdpLease("unknown")).toBeUndefined();
     });
     await run([{ ...ingress, screenUdpFallbackRelayId: "two" }, one, two], async fleet => {
-      const lease = await fleet.screenUdpLease("legacy");
-      expect(lease?.selection).toEqual({ mode: "explicit", relayId: "two" });
-      lease?.close();
+      const leases = [];
+      try {
+        for (let index = 0; index < 4; index++) {
+          const lease = await fleet.screenUdpLease("legacy");
+          expect(lease?.selection).toEqual({ mode: "explicit", relayId: "two" });
+          leases.push(lease);
+        }
+        expect(await fleet.screenUdpLease("legacy")).toBeUndefined();
+        expect(fleet.screenUdpFailure("legacy")).toBe("explicit_unavailable");
+        expect(first.status.screenUdp?.hosts[0]?.pairs).toBe(0);
+      } finally { leases.forEach(lease => lease?.close()); }
       fleet.entries.find(entry => entry.id === "two")!.tunnel.stop();
       expect(fleet.screenUdpFailure("legacy")).toBe("explicit_unavailable");
       expect(await fleet.screenUdpLease("legacy")).toBeUndefined();
@@ -849,6 +857,59 @@ test.skipIf(process.platform === "win32")("fresh and in-place screen relay insta
   } finally { await hub.close(); }
 }, 45_000);
 
+test.skipIf(process.platform === "win32")("installer rejects transport snapshots changed by an intervening deploy", async () => {
+  const box = await installerHarness(path.join(root, "stale-screen-transport"));
+  const configFile = path.join(root, "stale-screen-config.json");
+  const explicitFile = path.join(root, "explicit-screen-config.json");
+  const bundle = path.resolve("dist/relay-runtime.mjs");
+  const fingerprint = new X509Certificate(clientPair.cert).fingerprint256;
+  const other = new X509Certificate(otherClientPair.cert).fingerprint256;
+  const config = { relay: { serverName: "hub.test", clientFingerprint256: fingerprint,
+    additionalHosts: [{ publicPort: 8444, clientFingerprint256: other }],
+    tls: { ca: "ca.pem", cert: "relay.pem", key: "relay.key" } },
+    runtime: { version: "24.0.0", x64: "a".repeat(64), arm64: "b".repeat(64) } };
+  await writeFile(configFile, JSON.stringify(config));
+  const read = () => readInstalledScreenTransport("relay.test", async (_host, _command, script) => (await box.run(script!)).stdout);
+  const inherited = (screenUdpAddress?: string) => prepareRelayDeployment(configFile, bundle, undefined,
+    { readInstalledScreenTransport: read, screenUdpAddress });
+  const explicit = async (address: string, allowed: string) => {
+    await writeFile(explicitFile, JSON.stringify({ ...config, relay: { ...config.relay, screenUdp: { address, hosts: [allowed] } } }));
+    return prepareRelayDeployment(explicitFile, bundle, undefined,
+      { readInstalledScreenTransport: async () => { throw new Error("explicit plan must not read installed transport"); } });
+  };
+  const rejectStale = async (plan: Awaited<ReturnType<typeof inherited>>) => {
+    const current = await readlink(path.join(box.root, "current"));
+    const firewall = await readFile(path.join(box.root, "firewall.nft"), "utf8");
+    const installed = await read();
+    const commands = await box.commands();
+    await expect(box.run(plan.script)).rejects.toMatchObject({
+      stderr: expect.stringContaining("Installed screen transport changed or could not be verified"),
+    });
+    expect(await readlink(path.join(box.root, "current"))).toBe(current);
+    expect(await readFile(path.join(box.root, "firewall.nft"), "utf8")).toBe(firewall);
+    expect(await read()).toEqual(installed);
+    expect(await box.commands()).toEqual(commands);
+  };
+  const fresh = await inherited();
+  await box.run((await explicit("127.0.0.1", fingerprint)).script);
+  await rejectStale(fresh);
+
+  const addressOverride = await inherited("127.0.0.2");
+  await box.run((await explicit("127.0.0.1", other)).script);
+  await rejectStale(addressOverride);
+
+  const oldAddress = await inherited();
+  await box.run((await explicit("127.0.0.3", other)).script);
+  await rejectStale(oldAddress);
+
+  const inheritedUdp = await inherited();
+  const turnOff = await prepareRelayDeployment(configFile, bundle, undefined, { tcpOnly: true });
+  await box.run(turnOff.script);
+  await rejectStale(inheritedUdp);
+  expect(await read()).toEqual({ installed: true, screenUdp: null });
+  expect(await readFile(path.join(box.root, "firewall.nft"), "utf8")).not.toContain("udp dport 7443 accept");
+}, 60_000);
+
 test.skipIf(process.platform === "win32")("normal hub relay CLI preserves TCP and reports UDP reachability separately from media", async () => {
   const fixture = await mkdtemp(path.join(root, "deploy-cli-"));
   const udp = await ScreenUdpRelay.listen("127.0.0.1", 0, "127.0.0.1");
@@ -879,15 +940,19 @@ printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revi
     expect(help).toContain("TCP only (default)");
     expect(help).toContain("TCP + experimental screen UDP");
     const plainPlan = JSON.parse((await cli(false, "--dry-run")).stdout);
-    expect(plainPlan).toMatchObject({ screenTransport: "tcp-only", ports: { public: 443, additionalPublic: [8444], tunnel: tunnelPort } });
+    expect(plainPlan).toMatchObject({ screenTransport: "tcp-only", screenTransportResolved: false,
+      ports: { public: 443, additionalPublic: [8444], tunnel: tunnelPort } });
     expect(plainPlan.ports).not.toHaveProperty("screenUdp");
+    expect((await cli(false, "--dry-run", "--human")).stdout).toContain("Planned screen transport: unknown offline. Apply preserves the installed VPS preference.");
+    expect(JSON.parse((await cli(false, "--dry-run", "--tcp-only")).stdout)).toMatchObject({ screenTransport: "tcp-only", screenTransportResolved: true });
     const tcp = await cli(true);
     expect(tcp.stderr).toBe("");
     expect(tcp.stdout).toBe(`TAROCUB_DEPLOYED revision=${plainPlan.revision} changed=0 firewallChanged=0\n${JSON.stringify(health)}\n\n`);
     expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: false, reachableFromOperator: null, media: "not-tested" } });
 
     const jsonPlan = JSON.parse((await cli(false, "--dry-run", "--json", ...enableUdp)).stdout);
-    expect(jsonPlan).toMatchObject({ screenTransport: "tcp-with-experimental-screen-udp", ports: { public: 443, additionalPublic: [8444], tunnel: tunnelPort, screenUdp: tunnelPort } });
+    expect(jsonPlan).toMatchObject({ screenTransport: "tcp-with-experimental-screen-udp", screenTransportResolved: true,
+      ports: { public: 443, additionalPublic: [8444], tunnel: tunnelPort, screenUdp: tunnelPort } });
     const humanPlan = (await cli(false, "--dry-run", "--human", ...enableUdp)).stdout;
     expect(humanPlan).toContain("Per-host HTTPS (TCP): 443, 8444");
     expect(humanPlan).toContain(`Shared tunnel: TCP ${tunnelPort}, screen UDP ${tunnelPort}`);
@@ -911,19 +976,21 @@ printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revi
     await writeFile(configFile, JSON.stringify({ ...config, relay: { ...config.relay, screenUdp: { address: "127.0.0.1", hosts: [clientFingerprint256] } } }));
     const savedPlan = JSON.parse((await cli(false, "--dry-run")).stdout);
     expect(savedPlan.screenTransport).toBe(jsonPlan.screenTransport);
+    expect(savedPlan.screenTransportResolved).toBe(true);
     expect(savedPlan.revision).not.toBe(jsonPlan.revision);
     expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: true, port: tunnelPort, reachableFromOperator: true, media: "not-tested" } });
   } finally { udp.close(); }
   expect(JSON.parse((await cli(true, "--json")).stdout)).toMatchObject({ health, screenUdp: { configured: true, port: tunnelPort, reachableFromOperator: false, media: "not-tested" } });
 }, 30_000);
 
-test.skipIf(process.platform === "win32")("a terminal operator chooses or cancels before SSH apply", async ({ skip }) => {
+test.skipIf(process.platform === "win32")("a fresh terminal install reads the VPS before choosing or cancelling apply", async ({ skip }) => {
   const pty = await import("node-pty").catch(() => undefined);
   if (!pty) return skip("Optional node-pty runtime unavailable");
   const fixture = await mkdtemp(path.join(root, "deploy-tty-"));
   const udp = await ScreenUdpRelay.listen("127.0.0.1", 0, "127.0.0.1");
   const configFile = path.join(fixture, "relay-deploy.json");
   const sshInput = path.join(fixture, "ssh-input");
+  const sshProbe = path.join(fixture, "ssh-probe");
   const probeFixture = path.join(fixture, "loopback-probe.mjs");
   const fingerprint = new X509Certificate(clientPair.cert).fingerprint256;
   const config = {
@@ -935,10 +1002,10 @@ test.skipIf(process.platform === "win32")("a terminal operator chooses or cancel
   const publicExample = "8.8.8.8";
   const noSsh = () => expect(stat(sshInput)).rejects.toMatchObject({ code: "ENOENT" });
   const run = async (args: string[], answers: Array<[prompt: string, answer: string]> = []) => {
-    await rm(sshInput, { force: true });
+    await Promise.all([sshInput, sshProbe].map(file => rm(file, { force: true })));
     const term = pty.spawn(process.execPath, ["--import", probeFixture, path.resolve("bin/tarobot.mjs"),
       "hub", "relay", "deploy", "--host", "vps.test", "--config", configFile, ...args],
-    { env: { ...process.env, PATH: fixture, TERM: "dumb", RELAY_TEST_SSH_INPUT: sshInput } });
+    { env: { ...process.env, PATH: fixture, TERM: "dumb", RELAY_TEST_SSH_INPUT: sshInput, RELAY_TEST_SSH_PROBE: sshProbe } });
     let output = "";
     let exitCode: number | undefined;
     term.onData(chunk => { output += chunk; });
@@ -949,6 +1016,7 @@ test.skipIf(process.platform === "win32")("a terminal operator chooses or cancel
         await expect.poll(() => output.indexOf(prompt, cursor)).toBeGreaterThanOrEqual(0);
         cursor = output.indexOf(prompt, cursor) + prompt.length;
         await noSsh();
+        expect(await readFile(sshProbe, "utf8")).toBe("checked");
         term.write(answer);
       }
       await expect.poll(() => exitCode).toBeDefined();
@@ -967,7 +1035,10 @@ test.skipIf(process.platform === "win32")("a terminal operator chooses or cancel
   try {
     await writeFile(configFile, JSON.stringify(config));
     await writeFile(path.join(fixture, "ssh"), `#!/bin/sh
-case "$*" in *tarobird-screen-preference*) printf '%s\n' '{"installed":false}'; exit 0;; esac
+case "$*" in *tarobird-screen-preference*)
+  printf '%s' checked > "$RELAY_TEST_SSH_PROBE"
+  printf '%s\\n' '{"installed":false}'; exit 0;;
+esac
 /bin/cat > "$RELAY_TEST_SSH_INPUT"
 revision=$(/usr/bin/sed -n 's/^revision=//p' "$RELAY_TEST_SSH_INPUT")
 printf 'TAROCUB_DEPLOYED revision=%s changed=0 firewallChanged=0\\n%s\\n' "$revision" '${JSON.stringify(health)}'
@@ -1001,6 +1072,7 @@ Socket.prototype.connect = function (port, address, callback) {
     }
     expect((await run(["--dry-run"])).exitCode).toBe(0);
     await noSsh();
+    await expect(stat(sshProbe)).rejects.toMatchObject({ code: "ENOENT" });
     expect(JSON.parse((await run(["--json"])).output)).toMatchObject({ screenUdp: { configured: false } });
     expect((await run(["--tcp-only"])).exitCode).toBe(0);
     expect(await installedConfig()).not.toHaveProperty("screenUdp");

@@ -70,9 +70,11 @@ export class RelayTunnels {
     const selected = this.selectScreenUdp(routeId);
     return "entry" in selected ? selected.entry.tunnel : undefined;
   }
+  /** Called after an allocation failed, including refusal on an online relay. */
   screenUdpFailure(routeId?: string): ScreenUdpRelayFailure {
     const selected = this.selectScreenUdp(routeId);
-    return "reason" in selected ? selected.reason : "unavailable";
+    if ("reason" in selected) return selected.reason;
+    return selected.mode === "explicit" ? "explicit_unavailable" : "unavailable";
   }
   hasScreenUdpFallback(routeId: string): boolean {
     const selected = this.selectScreenUdp(routeId);

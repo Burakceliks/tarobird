@@ -65,10 +65,12 @@ viewers can continue using the original session and status shapes.
 
 Standard VPS deployment keeps one HTTPS entry for each Host. For an in-place
 upgrade, reuse its deployment file and existing certificates. Apply without
-transport flags uses the choice in the file or reads the installed preference;
-a fresh interactive install asks once. The server administrator handles UDP
-on the shared tunnel port. Viewer setup only needs the existing HTTPS entry.
-A dry run uses the local file and does not contact the VPS.
+transport flags uses the choice in the file or checks the installed preference
+over read-only SSH before any fresh-install prompt. If that preference changes
+before apply, review the current setting and rerun deployment. The server
+administrator handles UDP on the shared tunnel port. Viewer setup only needs
+the existing HTTPS entry.
+A dry run uses the local file and leaves any installed preference unknown.
 
 This ordering draws on [RustDesk's path-aware connect and relay retry](https://github.com/rustdesk/rustdesk/blob/1210eb292c7b91b2435b7f53b5e4ae57a3805cca/src/client.rs#L1399).
 Its rendezvous and simultaneous candidate sessions do not fit the Host's
