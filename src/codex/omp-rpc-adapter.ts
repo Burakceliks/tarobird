@@ -1212,7 +1212,8 @@ export class OmpRpcAdapter implements CodexAdapter {
     // Check authorized owner-typed slash commands (never from Bot messages, cron, or turns with files).
     const authored = input.files.length === 0 ? (input.authoredText ?? "").trim() : "";
     const slashCmd = authored ? parsePiSlashCommand(authored) : undefined;
-    const nativeFast = /^\/fast(?=[\s:]|$)/i.test(authored);
+    const fastInput = /^\/fast(?:[\s:]([\s\S]*))?$/i.exec(authored);
+    const nativeFast = fastInput !== null;
     const worker = nativeFast
       ? await this.ensureWorkerForExistingSession(sessionId, input.workspaceOverride, input.abortSignal)
       : await this.getOrStartWorker(sessionId, input.workspaceOverride, input.abortSignal);
@@ -1263,8 +1264,10 @@ export class OmpRpcAdapter implements CodexAdapter {
     let promptText: string;
     if (isAuthorizedOmpSlash) {
       // Send authorized omp slash command bare so omp dispatches it instead of reading private instructions prefix.
-      // Match the native builtin's spelling without changing its argument.
-      promptText = nativeFast ? authored.replace(/^\/fast/i, "/fast") : authored;
+      // Use the builtin's canonical spelling and separator so an invocation
+      // cannot fall through to model input as unrecognized prose.
+      const fastArgs = fastInput?.[1]?.trim();
+      promptText = nativeFast ? fastArgs ? `/fast ${fastArgs}` : "/fast" : authored;
     } else {
       const baseText = extraFiles.length > 0
         ? `${input.text}\n\nAttached files:\n${extraFiles.map(f => `- ${f}`).join("\n")}`

@@ -180,9 +180,10 @@ describe("Issue #83: oh-my-pi (omp) RPC engine integration", () => {
       await expect(invoke("/fast ultra")).resolves.toMatchObject({ text: "Native fast reply." });
       await expect(invoke("/fast unknown")).resolves.toMatchObject({ text: "Native fast reply." });
       await expect(invoke("/FAST status")).resolves.toMatchObject({ text: "Native fast reply." });
+      await expect(invoke("/fast:on")).resolves.toMatchObject({ text: "Native fast reply." });
       allowFast = false;
       await expect(invoke("/fast on")).resolves.toMatchObject({ text: expect.stringContaining("not available") });
-      expect(prompts).toEqual(["Ready", "/fast ultra", "/fast unknown", "/fast status"]);
+      expect(prompts).toEqual(["Ready", "/fast ultra", "/fast unknown", "/fast status", "/fast on"]);
     } finally { await adapter.destroy(); }
   });
 
