@@ -26,7 +26,7 @@ import { isDesktop, isElectron } from "./desktop-bridge.js";
 import { clearWorkbenchBrowserData } from "./workbench-reset.js";
 import { maintainSystemPush } from "./system-push.js";
 import { maintainUnifiedPush, unregisterHostNotifications, migrateLegacyUnifiedPush } from "./unifiedpush.js";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react";
 import { addGlobalListener } from "./global-event-hub.js";
 import { LoaderCircle, Monitor, Plus } from "lucide-react";
 import { HostRegistry, type RuntimeHost } from "./host-registry.js";
@@ -193,6 +193,8 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
   const [adhd, setAdhd] = useState(false);
   // 全览 opened over the main area (B). Not remembered: 全览 always opens in the sidebar (A).
   const [overviewExpanded, setOverviewExpanded] = useState(false);
+  const overviewWide = useSyncExternalStore(subscribeBoardWindow, () => innerWidth > 760);
+  const restoreOverviewFocus = useRef(false);
   const [busNavigation, setBusNavigation] = useState<AgentBusNavigation>();
   const adhdRef = useRef(adhd); adhdRef.current = adhd;
   const [boardNavigation, setBoardNavigation] = useState<{ hostId: string; conversationId: string; messageId?: string; serial: number }>();
@@ -636,13 +638,22 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
     if (adhd) setBoardNavigation({ hostId: target.id, conversationId: file.conversationId, serial });
     else command(target.id, { kind: "select", conversationId: file.conversationId });
   };
-  const controls = multiHost ? <div className="host-controls"><label><Monitor size={15}/><select aria-label={t("筛选运行主机")} value={hostFilter} onChange={(event) => { const id = event.target.value; if (!id) setCurrentHostOnly(false); setFilter(currentHostOnly ? "" : id); if (id) selectHost(id); }}><option value="">{t("全部主机")}</option>{hosts.map((entry) => <option key={entry.host.id} value={entry.host.id}>{entry.host.name}</option>)}</select></label></div> : null;
-  const currentHostChip = multiHost ? { on: currentHostOnly, hostName: hosts.find(entry => entry.host.id === activeId)?.host.name ?? "", show: showCurrentHost } : undefined;
-  // 全览 (owner, 2026-11-29): A in the sidebar; its expand button opens B over the main area. Not inside ADHD.
-  const overviewOn = !!preferences.sidebarOverview && !adhd;
+  const overviewOn = !!preferences.sidebarOverview && !adhd && overviewWide;
   const overviewBoardOpen = overviewOn && overviewExpanded && !pairingVisible;
   useEffect(() => { if (!overviewOn) setOverviewExpanded(false); }, [overviewOn]);
-  const overviewControl = adhd ? undefined : {
+  useLayoutEffect(() => {
+    if (!overviewBoardOpen && restoreOverviewFocus.current) {
+      restoreOverviewFocus.current = false;
+      document.querySelector<HTMLButtonElement>(".host-workspace:not([hidden]) .overview-expand")?.focus({ preventScroll: true });
+    }
+  }, [overviewBoardOpen]);
+  const collapseOverview = () => {
+    restoreOverviewFocus.current = true;
+    setOverviewExpanded(false);
+  };
+  const controls = multiHost ? <div className="host-controls"><label><Monitor size={15}/><select aria-label={t("筛选运行主机")} value={overviewOn ? filter : hostFilter} onChange={(event) => { const id = event.target.value; if (!overviewOn && !id) setCurrentHostOnly(false); setFilter(!overviewOn && currentHostOnly ? "" : id); if (id) selectHost(id); }}><option value="">{t("全部主机")}</option>{hosts.map((entry) => <option key={entry.host.id} value={entry.host.id}>{entry.host.name}</option>)}</select></label></div> : null;
+  const currentHostChip = multiHost ? { on: currentHostOnly, hostName: hosts.find(entry => entry.host.id === activeId)?.host.name ?? "", show: showCurrentHost } : undefined;
+  const overviewControl = adhd || !overviewWide ? undefined : {
     active: !!preferences.sidebarOverview,
     open: () => setPreferences(old => old.sidebarOverview ? old : { ...old, sidebarOverview: true }),
     close: () => { setOverviewExpanded(false); setPreferences(old => old.sidebarOverview ? { ...old, sidebarOverview: false } : old); },
@@ -652,9 +663,16 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
     return entry.connection && data ? [{ id: entry.host.id, name: entry.host.name, connection: entry.connection, ...data, viewingHistory: viewingHistory(entry) }] : [];
   });
   const openFromOverview = (hostId: string, conversationId: string) => { setOverviewExpanded(false); command(hostId, { kind: "select", conversationId }); };
+  const hostsInScope = (currentId: string, scope: string) => {
+    const available = historyHostId === currentId
+      ? allHosts.filter(entry => entry.host.id === currentId || !networkHostBlocked(entry, localHostKey))
+      : hosts;
+    return available.filter(entry => !scope || entry.host.id === scope);
+  };
   const navigation = (currentId: string, current: HostDirectory & { selected: string }, board?: AdhdSidebarOptions) => {
     const layout = board ? "conversations" : preferences.sidebarLayout;
-    const entries = (board ? hosts : historyHostId === currentId ? allHosts.filter(entry => entry.host.id === currentId || !networkHostBlocked(entry, localHostKey)) : hosts).filter(entry => { const scope = board ? filter : hostFilter; return !scope || entry.host.id === scope; });
+    const entries = board ? hosts.filter(entry => !filter || entry.host.id === filter)
+      : hostsInScope(currentId, overviewOn ? filter : hostFilter);
     const dataFor = (id: string) => {
       const data = board ? directories[id]?.registration === entries.find(entry => entry.host.id === id)?.host.registrationId ? directories[id] : undefined : id === currentId ? current : directories[id];
       if (!data || !board?.query) return data;
@@ -821,15 +839,16 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       hosts={allHosts.map(entry => ({ ...entry, directory: directories[entry.host.id]?.registration === entry.host.registrationId ? directories[entry.host.id] : undefined, blocked: networkHostBlocked(entry, localHostKey), local: isDesktop() && entry.host.publicKey === localHostKey }))}
       exit={exitBoard} open={(hostId, conversationId) => { setAdhd(false); command(hostId, { kind: "select", conversationId }); }}/></Suspense>}
     {overviewBoardOpen && (() => {
-      const boardHosts = overviewHosts(hosts.filter(entry => !hostFilter || entry.host.id === hostFilter), id => {
-        const entry = hosts.find(host => host.host.id === id), data = directories[id];
+      const entries = hostsInScope(activeId, filter);
+      const boardHosts = overviewHosts(entries, id => {
+        const entry = entries.find(host => host.host.id === id), data = directories[id];
         return entry && data?.registration === entry.host.registrationId ? data : undefined;
       });
       return <div className="overview-shell"><Sidebar shown active><div className="brand"><BrandName/></div>
         <SidebarLayoutSwitch value={preferences.sidebarLayout} change={sidebarLayout => setPreferences(old => ({ ...old, sidebarLayout }))}
           adhd={adhdBoard ? { open: () => { setOverviewExpanded(false); enterBoard(); }, disabled: workspaceLocked, reason: workspaceLocked ? t("请先完成各对话的发送、上传或录音。") : undefined } : undefined}/>
         <OverviewSummary hosts={boardHosts} showDisconnectedBots={preferences.showDisconnectedBots}/></Sidebar>
-        <OverviewBoard hosts={boardHosts} showDisconnectedBots={preferences.showDisconnectedBots} open={openFromOverview} collapse={() => setOverviewExpanded(false)}/></div>;
+        <OverviewBoard hosts={boardHosts} showDisconnectedBots={preferences.showDisconnectedBots} open={openFromOverview} collapse={collapseOverview}/></div>;
     })()}
     {!adhd && allHosts.filter((entry) => entry.connection && visited.includes(entry.host.id)).map((entry) => <section key={entry.host.registrationId} hidden={pairingVisible || activeId !== entry.host.id || overviewBoardOpen} style={pairingVisible || activeId !== entry.host.id ? { display: "none" } : undefined} className="host-workspace" data-active-host={entry.host.id}><Workspace connection={entry.connection!} forget={async () => { setManaging(true); }} shell={{ host: entry.host, lifecycleChanged, openAgentBus: desktopBoard && !networkHostBlocked(entry, localHostKey) ? () => openAgentBus(entry.host.id, entry.host.registrationId) : undefined, adhdBlocked: workspaceLocked, openAdhd: adhdBoard && !networkHostBlocked(entry, localHostKey) ? enterBoard : undefined, localHost: isDesktop() && !!localHostKey && entry.host.publicKey === localHostKey, active: !pairingVisible && activeId === entry.host.id && !overviewBoardOpen, command: commands[entry.host.id], directory: directories[entry.host.id]?.registration === entry.host.registrationId ? directories[entry.host.id] : undefined, networkNotice: networkHostBlocked(entry, localHostKey) ? <div className="network-change-notice" role="status"><span>{t("这是已停用连接的本机历史。历史和草稿保留。")}</span><button onClick={() => setConnections(true)}>{t("此设备的连接")}</button></div> : networkNotice, controls, navigation: (current) => navigation(entry.host.id, current), unreadCount, pendingCount, inboxFilter, changeInboxFilter, mobileHosts: (current) => (historyHostId === entry.host.id ? allHosts.filter(other => other.host.id === entry.host.id || !networkHostBlocked(other, localHostKey)) : hosts).flatMap((other) => {
         const data = other.host.id === entry.host.id ? current : directories[other.host.id];

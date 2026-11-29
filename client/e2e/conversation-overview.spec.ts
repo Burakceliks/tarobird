@@ -122,6 +122,33 @@ test("全览 lists every conversation by Host and state, moves tiles live, and o
     await expect(sidebar(page).getByRole("group", { name: "筛选会话", exact: true })).toBeVisible();
     await expect(sidebar(page).locator(".conversation-overview")).toHaveCount(0);
     await expect(sidebar(page).getByRole("group", { name: "列表排列方式", exact: true }).getByRole("button", { name: "按对话", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // The hidden inbox filter must not narrow overview. Restore it when leaving.
+    await sidebar(page).getByRole("button", { name: "本主机", exact: true }).click();
+    await views.getByRole("button", { name: "全览", exact: true }).click();
+    await expect(sidebar(page).locator(".overview-host")).toHaveCount(2);
+    const scope = sidebar(page).getByLabel("筛选运行主机", { exact: true });
+    await expect(scope).toHaveValue("");
+    await scope.selectOption({ label: "studio-b" });
+    await expect(sidebar(page).locator(".overview-host")).toHaveCount(1);
+    await expect(sidebar(page).locator(".overview-host")).toHaveAttribute("aria-label", "studio-b");
+    await scope.selectOption("");
+    await expect(sidebar(page).locator(".overview-host")).toHaveCount(2);
+    const expand = sidebar(page).getByRole("button", { name: "展开对话全览" });
+    await expand.click();
+    await expect(page.locator(".overview-shell .overview-host")).toHaveCount(2);
+    await page.keyboard.press("Control+f");
+    await expect(page.locator(".overview-collapse")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(expand).toBeFocused();
+    await views.getByRole("button", { name: "按对话", exact: true }).click();
+    await expect(sidebar(page).getByRole("button", { name: "本主机", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await views.getByRole("button", { name: "全览", exact: true }).click();
+    await expand.click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator(".overview-shell")).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(expand).toBeVisible();
+
   } finally {
     await page.close();
     await a.close();
