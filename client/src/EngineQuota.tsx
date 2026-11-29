@@ -39,7 +39,7 @@ function reasonText(reason: QuotaReason | undefined, engine: QuotaEngine, authMo
     case "scope_unverifiable": return engine === "claude"
       ? t("Claude Code 的凭据来源无法由公开接口核实（例如 macOS 钥匙串登录），为避免显示其他账号的额度，不展示被动收到的读数。")
       : t("无法从运行主机的凭据文件确认当前账号（例如登录保存在系统钥匙串），读数不会保留；刷新时由引擎原生接口当场核对一次，只有原生回包能把当前用户、前后两次的工作区和这次用量对应到同一账号时才展示读数。");
-    case "offline": return t("Bot 当前离线，连接恢复后点「刷新全部」。");
+    case "offline": return t("Bot 当前离线，连接恢复后可刷新额度。");
     case "timeout": return t("读取原生额度超时，可稍后再刷新。");
     case "cancelled": return t("本次读取已取消，可重新刷新。");
     case "rate_limited": return t("原生服务暂时限制读取，请等待后再刷新。");

@@ -13,9 +13,7 @@ import {
   subscribeQuotaStore,
 } from "./quota-store.js";
 
-/** How many native reads this page runs at once, the automatic ones on opening and manual refreshes together.
- * Two, as in 1.6.0: a read can start a helper process on the Host, which sets no limit of its own. The queue
- * below still reads every card without a click; it only takes them two at a time. */
+/** At most two native reads run at once across bulk and individual refreshes. */
 export const MAX_CONCURRENT_QUOTA_REFRESH = 2;
 const LATE_POLL_INTERVAL_MS = 2_500;
 const LATE_POLL_MAX_MS = 90_000;
@@ -25,6 +23,8 @@ type View = { connection: HubConnection; userId?: string; directory?: QuotaDirec
 type Request = { controller: AbortController; timer: ReturnType<typeof setTimeout> };
 type LatePoll = { timer?: ReturnType<typeof setTimeout>; request?: Request };
 const EMPTY_CACHED: ReadonlySet<string> = new Set();
+
+type BulkQuotaRefresh = { reloadDirectory: boolean; regroupedBotIds: Set<string> };
 // Longer than the Hub waits for a refresh, so the page shows the Hub's answer (the engine's own "timeout" included).
 const request = (timeoutMs = ENGINE_QUOTA_HUB_REFRESH_MS + 2_000): Request => {
   const controller = new AbortController();
@@ -118,10 +118,13 @@ export async function drainBoundedQueue<T>(
 /** 「刷新全部」: one read per readable card, fresh or not, still honouring each card's cooldown. */
 export function refreshAllQueue(scopes: readonly QuotaScope[], now: number): { scope: QuotaScope; group: string[] }[] {
   return groupQuotaScopesByAccount(scopes, { now })
-    .filter(({ primary: scope }) => scope.capability.mode === "active"
-      && scope.state !== "offline" && scope.state !== "unsupported" && scope.state !== "login_required"
-      && scope.reason !== "host_upgrade_required"
-      && !(scope.nextRefreshAt && Date.parse(scope.nextRefreshAt) > now))
+    .filter(({ primary: scope, scopes: members }) => {
+      const next = quotaRefreshAfter(members);
+      return scope.capability.mode === "active"
+        && scope.state !== "offline" && scope.state !== "unsupported" && scope.state !== "login_required"
+        && scope.reason !== "host_upgrade_required"
+        && (!next || Date.parse(next) <= now);
+    })
     .map(card => ({ scope: card.primary, group: card.scopes.map(item => item.id) }));
 }
 
@@ -244,7 +247,7 @@ export function useEngineQuota(connection: HubConnection, options: {
     poll.timer = setTimeout(() => void tick(), LATE_POLL_INTERVAL_MS);
   }, [connection, userId, clearLatePoll, stop]);
 
-  const refreshRef = useRef<(scope: QuotaScope, groupScopeIds?: readonly string[]) => Promise<void>>(async () => undefined);
+  const refreshRef = useRef<(scope: QuotaScope, groupScopeIds: readonly string[], respectCooldown: boolean, bulk: BulkQuotaRefresh) => Promise<void>>(async () => undefined);
 
   const readDirectory = useCallback(async (notice?: string, refreshAll = false) => {
     if (!current.current.allowed) return;
@@ -267,12 +270,19 @@ export function useEngineQuota(connection: HubConnection, options: {
     } finally { finish(operation); if (directoryRequest.current === operation) directoryRequest.current = undefined; }
     if (loaded && refreshAll && notice !== "changed" && generation === version.current && current.current.allowed) {
       const now = Date.now() + (connection.state.serverTimeOffset ?? 0);
+      const bulk: BulkQuotaRefresh = { reloadDirectory: false, regroupedBotIds: new Set() };
+      const isCurrent = () => generation === version.current && current.current.allowed;
       void drainBoundedQueue(
         refreshAllQueue(loaded.scopes, now),
         MAX_CONCURRENT_QUOTA_REFRESH,
-        item => refreshRef.current(item.scope, item.group),
-        () => generation === version.current && current.current.allowed,
-      );
+        async item => {
+          if (item.group.some(id => bulk.regroupedBotIds.has(id))) return;
+          await refreshRef.current(item.scope, item.group, true, bulk);
+        },
+        isCurrent,
+      ).then(() => {
+        if (bulk.reloadDirectory && isCurrent()) void readDirectory();
+      });
     }
   }, [connection, userId, stop]);
   useEffect(() => {
@@ -289,7 +299,7 @@ export function useEngineQuota(connection: HubConnection, options: {
       setStoreVersion(count => count + 1);
     });
   }, [connection, canShow]);
-  async function refresh(scope: QuotaScope, groupScopeIds?: readonly string[], respectCooldown = false) {
+  async function refresh(scope: QuotaScope, groupScopeIds?: readonly string[], respectCooldown = false, bulk?: BulkQuotaRefresh) {
     const memberIds = groupScopeIds?.length ? [...new Set([scope.id, ...groupScopeIds])] : [scope.id];
     if (!current.current.allowed || directoryRequest.current || memberIds.some(id => scopes.current.has(id)) || scopes.current.size >= MAX_CONCURRENT_QUOTA_REFRESH) return;
     const before = viewRef.current;
@@ -325,7 +335,12 @@ export function useEngineQuota(connection: HubConnection, options: {
       if ((wasMerged && (value.state === "login_required" || membershipChanged)) || (!wasMerged && nowMerged)) {
         setView(previous => !previous.directory || !showsScope(connection, previous.directory, scope) ? previous
           : { ...previous, directory: { ...previous.directory, scopes: previous.directory.scopes.map(item => item.id === scope.id ? value : item) } });
-        void readDirectory();
+        if (bulk) {
+          // Reload once after the other accounts finish. Newly confirmed peers
+          // that have not started yet belong to the card we just read.
+          bulk.reloadDirectory = true;
+          if (nowMerged) for (const id of value.botIds) bulk.regroupedBotIds.add(id);
+        } else void readDirectory();
         return;
       }
       const peerIds = new Set(memberIds.filter(id => id !== scope.id));
