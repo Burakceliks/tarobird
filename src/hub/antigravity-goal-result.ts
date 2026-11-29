@@ -1,9 +1,12 @@
 import type { Block, Json } from "../client-protocol/index.js";
 
+import { isGoalClearAction } from "../core/shared/goal-clear-command.js";
+
 const marker = /\s*<!--\s*GOAL_CANCELLED\s*-->\s*$/;
 
 export function isAntigravityGoalClear(text: string): boolean {
-  return /^\/goal\s+(?:clear|off|reset|stop|cancel|none)$/i.test(text.trim());
+  const match = /^\/goal\s+([\s\S]+)$/i.exec(text.trim());
+  return !!match && isGoalClearAction(match[1]!.trim(), true);
 }
 
 function trimMarker(text: string): string {

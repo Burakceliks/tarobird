@@ -313,6 +313,50 @@ describe("ClientCache incremental history cache & fail-closed invalidations", ()
     vi.unstubAllGlobals();
   });
 
+  it("refreshes a cached terminal result without replacing a newer conversation preview", async () => {
+    const cache = new ClientCache("db-terminal-refresh");
+    try {
+      const old = botMessage("result", "c1", 100, "Goal cleared.\n\n<!-- GOAL_CANCELLED -->", "complete");
+      await cache.apply(messageEvent("c1", 1, "message.created", old, 120));
+      const before = (await cache.activity()).c1!;
+      const repaired = botMessage(old.id, "c1", 100, "Goal cleared.", "complete", 2);
+      await cache.apply(messageEvent("c1", 2, "message.updated", repaired, 120));
+      expect((await cache.activity()).c1).toMatchObject({ preview: "Goal cleared.", at: before.at, unread: before.unread });
+
+      await cache.apply(messageEvent("c1", 3, "message.created", userMessage("newer", "c1", 200, "Newer topic")));
+      const newer = (await cache.activity()).c1!;
+      await cache.apply(messageEvent("c1", 4, "message.updated", { ...repaired, version: 3 }, 120));
+      expect(await cache.cursor("c1")).toBe(4);
+      expect((await cache.messages("c1")).find(message => message.id === old.id)).toEqual({ ...repaired, version: 3 });
+      expect((await cache.activity()).c1).toMatchObject({ preview: "Newer topic", at: newer.at, lastContentSeq: newer.lastContentSeq, unread: newer.unread });
+    } finally {
+      cache.close();
+    }
+  });
+
+  it("keeps the newer preview when a full or merge snapshot carries a backdated card refresh", async () => {
+    const cache = new ClientCache("db-terminal-snapshot");
+    const conversation = { id: "c1", type: "direct" as const, title: "Chat", ownerId: "owner", botIds: ["bot_1"], archived: false, createdAt: 1 };
+    const result = botMessage("result", "c1", 100, "Goal cleared.", "complete", 2);
+    const latest = userMessage("newer", "c1", 200, "Newer topic");
+    const lineage = "00000000-0000-4000-8000-000000000001";
+    try {
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.begin", id: "full", conversation, after: 0, seq: 3, readSeq: 0, lineage });
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.message", id: "full", index: 0, contentSeq: 3, contentAt: 120, unreadSeq: 1, message: result });
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.message", id: "full", index: 1, contentSeq: 2, contentAt: 200, unreadSeq: 0, message: latest });
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.end", id: "full", count: 2 });
+      const before = (await cache.activity()).c1!;
+      expect(before).toMatchObject({ preview: "Newer topic", at: 200, lastContentSeq: 2, unread: { result: 1 } });
+
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.begin", id: "merge", conversation, after: 3, seq: 4, readSeq: 0, lineage, mode: "merge" });
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.message", id: "merge", index: 0, contentSeq: 4, contentAt: 120, unreadSeq: 1, message: { ...result, version: 3 } });
+      await cache.acceptSnapshot({ v: 1, type: "snapshot.end", id: "merge", count: 1 });
+      expect((await cache.activity()).c1).toEqual(before);
+    } finally {
+      cache.close();
+    }
+  });
+
   it("performs zero full IDB reads on steady-state creates/streams/updates/reads and matches fresh IDB reads identically", async () => {
     const dbName = "db-incremental-1";
     const cache = new ClientCache(dbName);

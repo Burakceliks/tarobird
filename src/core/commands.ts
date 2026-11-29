@@ -1,3 +1,4 @@
+import { isGoalClearAction } from "./shared/goal-clear-command.js";
 import { getEngineEffortValidationError } from "../state/instance-config.js";
 import { decodePiModel, PI_THINKING_LEVELS } from "../codex/pi-models.js";
 import { modelSettings } from "../runtime/model-settings.js";
@@ -1035,7 +1036,7 @@ function parseCoreGoalCommand(text: string, engine: InstanceEngine): CoreGoalCom
   if (!match) return null;
   const rest = match[1]?.trim() ?? "";
   if (!rest || /^status$/i.test(rest)) return { kind: "status" };
-  if (/^(clear|off|reset)$/i.test(rest) || ((engine === "claude" || engine === "antigravity") && /^(stop|cancel|none)$/i.test(rest))) return { kind: "clear" };
+  if (isGoalClearAction(rest, engine === "claude" || engine === "antigravity")) return { kind: "clear" };
   if (engine === "codex" || engine === "omp") {
     if (/^(pause|resume)$/i.test(rest)) return { kind: rest.toLowerCase() as "pause" | "resume" };
     if (/^(pause|resume)\s/i.test(rest)) return { kind: "invalid", reason: "invalid_control" };

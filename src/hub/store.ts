@@ -111,14 +111,17 @@ export class HubStore {
       await store.db.serial(async () => {
         await store.db.run("INSERT OR IGNORE INTO users VALUES ('owner', 'Owner', 'owner')");
       });
-      await store.repairAntigravityGoalResults();
+      await store.repairAntigravityGoalResults().catch(() => {
+        // A repair is atomic. Leave its completion key unset so the next
+        // startup can retry without blocking users from opening the Hub.
+        process.stderr.write("Could not repair historical Antigravity goal replies. The Hub will retry at next startup.\n");
+      });
       return store;
     } catch (error) { await store.db.close().catch(() => undefined); throw error; }
   }
   private async repairAntigravityGoalResults(): Promise<void> {
     await this.db.transaction(async () => {
       if (await this.db.get("SELECT 1 FROM meta WHERE key='agy_goal_cancellation_repaired'")) return;
-      const repaired = new Map<string, Set<string>>();
       if (await this.db.get("SELECT 1 FROM bots WHERE engine='antigravity' LIMIT 1")) {
         const candidates = await this.db.all<MessageRow & { source_blocks: string }>(`
           SELECT m.*,source.blocks_json AS source_blocks FROM messages m
@@ -135,32 +138,15 @@ export class HubStore {
           if (blocks === prior.blocks) continue;
           const message = { ...prior, blocks, version: prior.version + 1 };
           await this.saveMessage(message);
-          const ids = repaired.get(message.conversationId) ?? new Set<string>();
-          ids.add(message.id);
-          repaired.set(message.conversationId, ids);
-          // Existing clients may already cache the old card and its preview.
-          await this.append(message.conversationId, "message.updated", message, false);
-        }
-      }
-      // One replay scan per affected conversation. Historical event envelopes
-      // may be from older clients. Do not let damaged/unrecognized rows block
-      // opening the Hub, or guess their command provenance.
-      for (const [conversationId, ids] of repaired) {
-        const events = await this.db.all<{ seq: number; payload_json: string }>(`
-          SELECT seq,payload_json FROM events WHERE conversation_id=?
-            AND kind IN ('message.created','message.updated') AND instr(payload_json,'GOAL_CANCELLED')>0`, [conversationId]);
-        for (const event of events) {
-          let value: unknown;
-          try { value = JSON.parse(event.payload_json); } catch { continue; }
-          const parsed = messageSchema.safeParse(value);
-          if (!parsed.success || !ids.has(parsed.data.id)) continue;
-          const payload = parsed.data;
-          const blocks = cleanAntigravityGoalResult(payload.blocks);
-          if (blocks !== payload.blocks) {
-            await this.db.run("UPDATE events SET payload_json=? WHERE conversation_id=? AND seq=?", [
-              JSON.stringify({ ...payload, blocks }), conversationId, event.seq,
-            ]);
-          }
+          const clock = await this.db.get<{ at: number }>(`
+            SELECT COALESCE(
+              (SELECT at FROM event_history WHERE conversation_id=?1 AND message_id=?2 ORDER BY seq DESC LIMIT 1),
+              (SELECT last_at FROM message_activity WHERE conversation_id=?1 AND message_id=?2),
+              ?3
+            ) AS at`, [message.conversationId, message.id, message.createdAt]);
+          // Refresh old clients without a push or advancing the conversation's
+          // original activity time. Keep existing replay events append-only.
+          await this.append(message.conversationId, "message.updated", message, false, clock?.at);
         }
       }
       await this.db.run("INSERT INTO meta VALUES('agy_goal_cancellation_repaired','1')");
@@ -589,9 +575,9 @@ export class HubStore {
     await this.db.run("INSERT INTO deliveries(message_id,bot_id,queue_position) SELECT ?,?,COALESCE(MAX(queue_position),0)+1 FROM deliveries WHERE bot_id=?", [message.id, input.botId, input.botId]);
     return { message, event: await this.append(input.conversationId, "message.created", message) };
   }
-  private async append(conversationId: string, kind: HubEvent["kind"], payload: unknown, notify = true): Promise<HubEvent> {
+  private async append(conversationId: string, kind: HubEvent["kind"], payload: unknown, notify = true, at = Date.now()): Promise<HubEvent> {
     const { seq } = (await this.db.get<{ seq: number }>("SELECT COALESCE(MAX(seq),0)+1 AS seq FROM events WHERE conversation_id=?", [conversationId]))!;
-    const event = eventSchema.parse({ v: 1, type: "event", conversationId, seq, kind, payload, at: Date.now() });
+    const event = eventSchema.parse({ v: 1, type: "event", conversationId, seq, kind, payload, at });
     if (!["message.created", "message.updated", "message.deleted"].includes(kind) && Buffer.byteLength(JSON.stringify(event)) > MAX_FRAME_BYTES) throw new HubError("event_frame_too_large", 413);
     await this.db.run("INSERT INTO events VALUES(?,?,?,?,?)", [conversationId, seq, kind, JSON.stringify(event.payload), event.at]);
     if (notify) await enqueueEventPush(this.db, event);
@@ -1630,7 +1616,14 @@ export class HubStore {
           checked.add(messageId);
           if (await this.db.get("SELECT 1 FROM message_deletions WHERE user_id=? AND message_id=?", [userId, messageId])) hidden.add(messageId);
         }
-        const event = personalMessageEvent(original, userId, hidden);
+        let event = personalMessageEvent(original, userId, hidden);
+        if ((event.kind === "message.created" || event.kind === "message.updated") && r.payload_json.includes("GOAL_CANCELLED")) {
+          const message = messageSchema.parse(event.payload);
+          if (message.authorType === "bot") {
+            const blocks = await this.antigravityGoalBlocks(message.authorId, conversationId, message.replyTo, message.blocks);
+            if (blocks !== message.blocks) event = eventSchema.parse({ ...event, payload: { ...message, blocks } });
+          }
+        }
         const size = Buffer.byteLength(JSON.stringify(event)) + 1;
         if (events.length && bytes + size > 4 * 1024 * 1024) break;
         events.push(event); bytes += size;
