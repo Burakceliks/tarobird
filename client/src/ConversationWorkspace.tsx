@@ -1112,7 +1112,7 @@ export function ConversationWorkspace({
                   <span>{t("环境与上下文")}</span>
                   <SectionHelpButton
                     title={t("环境与上下文")}
-                    description={t("显示现在是谁在陪你聊天、它连在哪台电脑上，以及网络顺不顺畅、对话记忆还剩多少。")}
+                    description={t("显示现在是谁在陪你聊天、它连在哪台电脑上，以及网络顺不顺畅、上下文还剩多少。")}
                     art={<HostComputerArt online={online} />}
                     open={openHelp === "who"}
                     onToggle={() => setOpenHelp(prev => prev === "who" ? undefined : "who")}
@@ -1172,9 +1172,9 @@ export function ConversationWorkspace({
                   )}
                 </div>
                 {directBot && contextUsage && (
-                  <div className="workspace-memory-row" title={t("对话记忆已用 {0}%，还剩 {1}% 可用", 100 - contextUsage.left, contextUsage.left)}>
-                    <span className="workspace-memory-label">{t("记忆")}</span>
-                    <span className="workspace-memory-bar" role="meter" aria-label={t("记忆空间")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextUsage.left}>
+                  <div className="workspace-memory-row" title={t("上下文已用 {0}%，还剩 {1}%", 100 - contextUsage.left, contextUsage.left)}>
+                    <span className="workspace-memory-label">{t("上下文")}</span>
+                    <span className="workspace-memory-bar" role="meter" aria-label={t("上下文窗口")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={contextUsage.left}>
                       <i className={`is-${usageTone(contextUsage.left)}`} style={{ width: `${contextUsage.left}%` }} />
                     </span>
                     <span className={`workspace-memory-pct is-${usageTone(contextUsage.left)}`}>
