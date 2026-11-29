@@ -6,7 +6,7 @@ import type { HubConnection } from "./connection.js";
 import type { ScreenStatus } from "../../src/client-protocol/remote-screen.js";
 import { estimateServerTimeOffset, tcpRouteFromConnectionRoute, type ScreenPerformanceSnapshot, type ScreenRouteKind } from "../../src/client-protocol/screen-metrics.js";
 import { screenInputEventSchema, screenKeyCodeSchema } from "../../src/client-protocol/remote-screen.js";
-import { RemoteScreenViewer, supportedScreenCodecs, type ViewerState } from "./remote-screen-viewer.js";
+import { RemoteScreenViewer, supportedScreenCodecs, type ViewerRtcProgress, type ViewerState } from "./remote-screen-viewer.js";
 import { screenError } from "./screen-errors.js";
 import { t, useLocale, type SupportedLocale } from "./i18n.js";
 import "./remote-screen.css";
@@ -34,7 +34,7 @@ const RAIL_LABELS: Record<SupportedLocale, { connect: string; disconnect: string
 };
 const SCREEN_STATUS_LABEL_MS = 4000;
 
-function routeDisplayLabel(route: ScreenRouteKind, udpRequested: boolean, udpConnected: boolean): string {
+function routeDisplayLabel(route: ScreenRouteKind): string {
   switch (route) {
     case "udp_lan_direct": return t("UDP · 局域网直连");
     case "udp_tailscale_direct": return t("UDP · Tailscale 直连");
@@ -42,10 +42,23 @@ function routeDisplayLabel(route: ScreenRouteKind, udpRequested: boolean, udpCon
     case "udp_vps_relay": return t("UDP · VPS 中转");
     case "udp_direct": return t("UDP · 直连（路径未细分）");
     case "udp_connected": return t("UDP · 已连通");
-    case "tcp_lan_direct": return udpRequested && !udpConnected ? t("TCP · 局域网直连（UDP 未连通）") : t("TCP · 局域网直连");
-    case "tcp_tailscale": return udpRequested && !udpConnected ? t("TCP · Tailscale（UDP 未连通）") : t("TCP · Tailscale");
-    case "tcp_vps_relay": return udpRequested && !udpConnected ? t("TCP · VPS 中转（UDP 未连通）") : t("TCP · VPS 中转");
-    default: return udpRequested && !udpConnected ? t("TCP（UDP 未连通）") : t("TCP（默认）");
+    case "tcp_lan_direct": return t("TCP · 局域网直连");
+    case "tcp_tailscale": return t("TCP · Tailscale");
+    case "tcp_vps_relay": return t("TCP · VPS 中转");
+    default: return t("TCP（默认）");
+  }
+}
+
+function udpProgressLabel(progress?: ViewerRtcProgress): string {
+  switch (progress) {
+    case "not_negotiated": return t("本次会话未协商 UDP");
+    case "trying": return t("正在尝试 UDP");
+    case "relay_unavailable": return t("VPS 未提供本次会话的 UDP 中继");
+    case "signaling": return t("UDP 信令未完成");
+    case "ice": return t("UDP 未建立可用的 ICE 链路");
+    case "dtls": return t("UDP 的 DTLS 握手未完成");
+    case "media": return t("UDP 未持续收到可验证的画面");
+    default: return t("已开启 · 等待画面");
   }
 }
 
@@ -59,10 +72,10 @@ function resolveScreenRoute(routeName?: "Direct" | "Tailscale" | "VPS" | "Cloudf
   return tcpRouteFromConnectionRoute(routeName === "Cloudflare" ? undefined : routeName);
 }
 
-function ScreenMetricsOverlay({ metrics, activeRoute, showUdpStatus, fallbackWidth, fallbackHeight }: {
+function ScreenMetricsOverlay({ metrics, activeRoute, udpStatus, fallbackWidth, fallbackHeight }: {
   metrics?: ScreenPerformanceSnapshot;
   activeRoute: ScreenRouteKind;
-  showUdpStatus: boolean;
+  udpStatus?: string;
   fallbackWidth?: number;
   fallbackHeight?: number;
 }) {
@@ -81,7 +94,8 @@ function ScreenMetricsOverlay({ metrics, activeRoute, showUdpStatus, fallbackWid
     <div className="screen-metrics-row"><span>{t("端到端延迟")}</span><strong>{latency !== null && latency !== undefined ? `${latency} ms${p95 !== null && p95 !== undefined ? ` (p95 ${p95})` : ""}` : "—"}</strong></div>
     <div className="screen-metrics-row"><span>{t("码率与分辨率")}</span><strong>{bitrate}{w && h ? ` · ${w}×${h}` : ""}{codec ? ` · ${codec}` : ""}</strong></div>
     <div className="screen-metrics-row"><span>{t("丢帧 / 跳帧")}</span><strong>{dropped} / {skipped}</strong></div>
-    <div className="screen-metrics-row"><span>{t("当前链路")}</span><strong>{routeDisplayLabel(route, showUdpStatus, metrics?.udpConnected === true)}</strong></div>
+    <div className="screen-metrics-row"><span>{t("当前链路")}</span><strong>{routeDisplayLabel(route)}</strong></div>
+    {udpStatus && <div className="screen-metrics-row"><span>UDP</span><strong>{udpStatus}</strong></div>}
   </div>;
 }
 
@@ -271,8 +285,7 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
     : state.state === "closed" ? t("已开启 · 尚无查看会话")
     : tcpOnlyQuality ? t("当前画质使用 TCP")
     : udpConnected ? t("已连通")
-    : !state.fresh ? t("已开启 · 等待画面")
-    : t("当前使用 TCP");
+    : udpProgressLabel(state.rtcProgress);
   useEffect(() => {
     viewer.current?.setRoute(activeRoute, { udpRequested });
   }, [activeRoute, udpRequested]);
@@ -345,7 +358,7 @@ export function RemoteScreenPanel({connection,hostName,visible,close,openSetting
         onKeyUp={e=>{if(!state.controlling||e.nativeEvent.isComposing||!screenKeyCodeSchema.safeParse(e.code).success)return;e.preventDefault();viewer.current?.input({kind:"key",code:screenControllerCode(e.code,controller,modifierMode,target),down:false});}}
       />
     </div>
-    {showMetrics&&<ScreenMetricsOverlay metrics={state.metrics} activeRoute={activeRoute} showUdpStatus={udpRequested && state.fresh && !tcpOnlyQuality} fallbackWidth={state.width} fallbackHeight={state.height}/>}
+    {showMetrics&&<ScreenMetricsOverlay metrics={state.metrics} activeRoute={activeRoute} udpStatus={udpRequested && state.state !== "closed" && !udpConnected ? udpSessionStatus : undefined} fallbackWidth={state.width} fallbackHeight={state.height}/>}
     </div>
 
   </aside>;
