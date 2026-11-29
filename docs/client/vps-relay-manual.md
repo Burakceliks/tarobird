@@ -321,6 +321,42 @@ HTTP/instance ports or its control socket. The default outbound rules must let
 the computer reach VPS 7443. A raw IPv4 entry needs the current relay's no-SNI
 support; do not deploy an older bundle merely because the phone app is current.
 
+### Add a watchdog to an existing relay
+
+Use the current CLI to attach a timer to the exact enabled, running relay
+service and its existing IPv4 loopback `healthPort`. Replace the example
+SSH alias and port with values from that service's unit and config.
+
+```sh
+tarobird hub relay watchdog --host my-vps --unit tarobot-relay.service --health-port 19878 --dry-run
+tarobird hub relay watchdog --host my-vps --unit tarobot-relay.service --health-port 19878
+```
+
+Dry run gives the timer and check unit names without connecting to SSH. Apply
+requires systemd, `flock`, `ss`, `curl` and the usual verified SSH host key
+and root or passwordless sudo access. It verifies the actual main process and
+listener before adding the timer. The relay unit, ports, certificate files and
+pairings stay in place.
+
+Set up each instance separately with its own unit and health port. Literal
+custom names and concrete instances such as `relay@office.service` are
+supported when the main process runs `node /absolute/path/relay.mjs --config /absolute/path/relay.json`
+directly. `relay-runtime.mjs` is also accepted. Wrappers that remain the main
+process, aliases, missing listeners and non-loopback health endpoints require
+operator inspection. Review any existing custom health timer before adding
+another. The managed `tarocub-relay.service` uses
+[its own installer and timer](relay-deployment.md#relay-process-recovery).
+A relay process serving several Hosts needs one timer. Recovering that
+process reconnects every Host tunnel it owns.
+
+The watchdog waits for three failed local probes, attempts one recovery and
+waits for a successful health response before rearming. An offline Host or
+stopped relay does not trigger recovery. Before maintenance, stop the timer
+and its corresponding check unit using the names returned by dry run.
+Start the timer again after the local relay responds. To opt out, disable and
+stop the timer and stop the check unit. Repeating the attach command leaves an
+existing timer's enablement unchanged.
+
 ## 5. Append the original Hub configuration — computer
 
 Keep the original `host`, `port`, `instancePort`, LAN/Tailscale listeners and

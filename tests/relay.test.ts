@@ -1,8 +1,8 @@
 import { RelayTunnels } from "../src/relay/tunnels.js";
 import { hubConfigSchema } from "../src/hub/config.js";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { X509Certificate, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { Agent, request, createServer as createHttpsServer } from "node:https";
 import { createServer, connect as tcpConnect, type Socket } from "node:net";
 import os from "node:os";
@@ -23,6 +23,7 @@ import { enrollTrusted, issueInvite, loginFor, pairingRequestId, testDevice } fr
 import { deployRelay, inspectRemoteRelay, prepareRelayDeployment, readInstalledScreenTransport, resolveRelayRuntime, validateSshHost } from "../src/relay/deploy.js";
 import { loadRelayTls, relayHosts, relayServerSchema } from "../src/relay/config.js";
 import { ScreenUdpRelay } from "../src/relay/screen-udp.js";
+import { prepareRelayWatchdogInstall } from "../src/relay/watchdog.js";
 
 let root: string; let ca: Buffer; let hubPair: { cert: Buffer; key: Buffer }; let relayPair: typeof hubPair; let alternateRelayPair: typeof hubPair; let clientPair: typeof hubPair; let otherClientPair: typeof hubPair;
 beforeAll(async () => {
@@ -844,7 +845,14 @@ test.skipIf(process.platform === "win32")("fresh and in-place screen relay insta
     const fresh = await installerHarness(path.join(dir, "fresh"));
     const first = await make(inplace);
     expect(await first.read()).toEqual({ installed: true, screenUdp: null });
+    await inplace.run("systemctl disable --now tarocub-relay-health.timer");
+    await writeFile(path.join(inplace.root, "check-health"), "#!/bin/sh\nexit 0\n");
+    const beforeWatchdogUpdate = (await inplace.commands()).length;
     expect((await make(inplace)).plan.summary.revision).toBe(first.plan.summary.revision);
+    expect(await readFile(path.join(inplace.root, "check-health"), "utf8")).toContain("try-restart");
+    const updateCommands = (await inplace.commands()).slice(beforeWatchdogUpdate);
+    expect(updateCommands.some(({ tool, args }) => tool === "systemctl" && args[0] === "restart" && args.includes("tarocub-relay.service"))).toBe(false);
+    expect(updateCommands.some(({ tool, args }) => tool === "systemctl" && args[0] === "enable" && args.includes("tarocub-relay-health.timer"))).toBe(false);
     await serve(inplace, false);
     const upgraded = await make(inplace, "127.0.0.1");
     expect((await upgraded.read())).toMatchObject({ installed: true, screenUdp: { address: "127.0.0.1" } });
@@ -1097,6 +1105,174 @@ test("relay exposes only a bounded loopback process health endpoint", async () =
     expect(Object.keys(body).sort()).toEqual(["connected", "connections", "healthPort", "pending", "publicPort", "service", "tunnelPort"]);   // one computer: no `hosts`
     expect((await fetch(url + "/config")).status).toBe(404); expect((await fetch(url + "/health", { method: "POST" })).status).toBe(404);
   } finally { await relay.close(); }
+});
+
+test.skipIf(process.platform === "win32")("the legacy watchdog recovers an unresponsive paired TCP route without restarting its sibling", async () => {
+  const lab = await mkdtemp(path.join(root, "relay-watchdog-"));
+  const box = await installerHarness(lab);
+  const fakeBin = path.join(lab, "watchdog-tools");
+  const runtime = path.join(lab, "run");
+  await Promise.all([mkdir(fakeBin), mkdir(runtime)]);
+  const factory = Array.from({ length: 6 }, () => createServer());
+  await Promise.all(factory.map(server => new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))));
+  const ports = factory.map(server => (server.address() as { port: number }).port);
+  await Promise.all(factory.map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+  const [publicPort, tunnelPort, healthPort, otherPublic, otherTunnel, otherHealth] = ports as [number, number, number, number, number, number];
+  const bundle = process.env.TAROBIRD_TEST_LEGACY_RELAY_BUNDLE || path.resolve("dist/relay-runtime.mjs");
+  const oldUnit = "tarobot-relay.service";
+  const plan = prepareRelayWatchdogInstall(oldUnit, healthPort);
+  const base = { serverName: "hub.test", publicHost: "127.0.0.1", tunnelHost: "127.0.0.1",
+    clientFingerprint256: new X509Certificate(clientPair.cert).fingerprint256,
+    tls: { ca: path.join(root, "ca.pem"), cert: path.join(root, "relay.pem"), key: path.join(root, "relay.key") } };
+  const oldConfig = path.join(lab, "legacy.json"), siblingConfig = path.join(lab, "sibling.json");
+  const initialConfig = JSON.stringify({ ...base, publicPort, tunnelPort, healthPort });
+  await writeFile(oldConfig, initialConfig);
+  await writeFile(siblingConfig, JSON.stringify({ ...base, publicPort: otherPublic, tunnelPort: otherTunnel, healthPort: otherHealth }));
+  const servicePath = path.join(box.box, "etc/systemd/system", oldUnit);
+  const initialUnit = "[Service]\nRestart=on-failure\n";
+  await writeFile(servicePath, initialUnit);
+  const exec = promisify(execFile);
+  const output = path.join(lab, "restart");
+  await Promise.all([
+    writeFile(path.join(fakeBin, "systemctl"), `#!/bin/sh
+case "$1" in
+  show)
+    printf '%s\\n' "Id=$FIXTURE_UNIT" 'LoadState=loaded' "UnitFileState=$FIXTURE_ENABLED" "ActiveState=$FIXTURE_ACTIVE" 'SubState=running' "MainPID=$FIXTURE_PID" "InvocationID=$FIXTURE_INVOCATION";;
+  is-active) exit 1;;
+  is-enabled) test -n "\${FIXTURE_PREVIOUS_TIMER:-}" && printf '%s\\n' "$FIXTURE_PREVIOUS_TIMER"; exit 1;;
+  daemon-reload) ;;
+  enable) test "$2" = --now && test "$3" = "$FIXTURE_TIMER";;
+  --no-block)
+    test "$2 $3 $4" = "--job-mode=fail try-restart $FIXTURE_UNIT" || exit 1
+    printf '%s\\n' "$4" >> "$FIXTURE_RESTART";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 }),
+    writeFile(path.join(fakeBin, "ss"), `#!/bin/sh
+case "$4" in
+  "sport = :$FIXTURE_HEALTH") printf '%s\\n' "LISTEN 0 128 127.0.0.1:$FIXTURE_HEALTH 0.0.0.0:* users:((node,pid=$FIXTURE_OWNER,fd=7))";;
+  "sport = :$FIXTURE_OTHER_HEALTH") printf '%s\\n' "LISTEN 0 128 127.0.0.1:$FIXTURE_OTHER_HEALTH 0.0.0.0:* users:((node,pid=$FIXTURE_OTHER_PID,fd=7))";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 }),
+    writeFile(path.join(fakeBin, "curl"), `#!/bin/sh
+# Bound the fixture's real localhost request tightly so timer ticks can run immediately.
+exec /usr/bin/curl "$@" --max-time 0.25
+`, { mode: 0o755 }),
+  ]);
+  const start = (config: string) => spawn(process.execPath, [bundle, "--config", config], { stdio: "ignore" });
+  const close = async (child: ReturnType<typeof start>) => {
+    if (child.exitCode !== null || child.signalCode) return;
+    const closed = new Promise<void>(resolve => child.once("exit", () => resolve()));
+    child.kill("SIGKILL");
+    await closed;
+  };
+  const hub = await HubServer.start({ stateDir: path.join(lab, "hub"), tls: hubPair });
+  const viewer = testDevice("retained_watchdog_pair");
+  await enrollTrusted(hub.auth, viewer);
+  const { token } = await loginFor(hub.auth, viewer);
+  const tunnel = (portNumber: number) => new RelayTunnel({ host: "127.0.0.1", port: portNumber, servername: "relay.test",
+    tls: { ca, ...clientPair }, targetHost: "127.0.0.1", targetPort: port(hub.url) });
+  const legacyTunnel = tunnel(tunnelPort), siblingTunnel = tunnel(otherTunnel);
+  let old = start(oldConfig);
+  const sibling = start(siblingConfig);
+  const recordCommand = async (args = ["node", bundle, "--config", oldConfig]) => {
+    const proc = path.join(box.box, "proc", String(old.pid));
+    await mkdir(proc, { recursive: true });
+    await writeFile(path.join(proc, "cmdline"), [...args, ""].join("\0"));
+  };
+  const health = (portNumber: number) => fetch(`http://127.0.0.1:${portNumber}/health`, { signal: AbortSignal.timeout(400) }).then(response => response.json());
+  const paired = (portNumber: number) => new Promise<{ status: number; fingerprint: string }>((resolve, reject) => {
+    const req = request({ hostname: "127.0.0.1", port: portNumber, servername: "hub.test", ca, agent: false,
+      path: "/api/conversations", headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(400) }, res => {
+      const fingerprint = (res.socket as import("node:tls").TLSSocket).getPeerCertificate().fingerprint256;
+      res.resume();
+      res.on("end", () => resolve({ status: res.statusCode!, fingerprint }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  const timerFile = path.join(box.box, "etc/systemd/system", plan.timer);
+  const checkFile = path.join(box.box, "etc/tarobird-relay-watchdog", plan.timer.slice(0, -6));
+  const environment = (overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+    PATH: `${fakeBin}:${box.bin}:${process.env.PATH}`, RUNTIME_DIRECTORY: runtime,
+    FIXTURE_UNIT: oldUnit, FIXTURE_ENABLED: "enabled", FIXTURE_ACTIVE: "active",
+    FIXTURE_PID: String(old.pid), FIXTURE_OWNER: String(old.pid), FIXTURE_OTHER_PID: String(sibling.pid),
+    FIXTURE_INVOCATION: (old.pid ?? 0).toString(16).padStart(32, "0"), FIXTURE_TIMER: plan.timer,
+    FIXTURE_HEALTH: String(healthPort), FIXTURE_OTHER_HEALTH: String(otherHealth), FIXTURE_RESTART: output, ...overrides,
+  });
+  const tick = async (overrides?: NodeJS.ProcessEnv) => { await exec("/bin/sh", [checkFile], { env: { ...process.env, ...environment(overrides) } }); };
+  const requested = () => readFile(output, "utf8").catch(error => { if (error.code === "ENOENT") return ""; throw error; });
+  try {
+    await recordCommand();
+    legacyTunnel.start(); siblingTunnel.start();
+    await expect.poll(() => legacyTunnel.online && siblingTunnel.online, { timeout: 5000 }).toBe(true);
+    const before = await paired(publicPort);
+    expect(before.status).toBe(200);
+    expect(await paired(otherPublic)).toEqual(before);
+    expect(await health(healthPort)).toMatchObject({ connected: true, publicPort, tunnelPort });
+    await expect(stat(timerFile)).rejects.toMatchObject({ code: "ENOENT" });
+    old.kill("SIGSTOP");
+    // Baseline: a live legacy PID still accepts connections, but its own HTTP
+    // response and the TLS handshake on the saved route never complete.
+    await new Promise<void>((resolve, reject) => {
+      const socket = tcpConnect({ host: "127.0.0.1", port: publicPort }, () => { socket.destroy(); resolve(); });
+      socket.once("error", reject);
+    });
+    await expect(health(healthPort)).rejects.toMatchObject({ name: "TimeoutError" });
+    await expect(paired(publicPort)).rejects.toMatchObject({ code: "ABORT_ERR" });
+    expect(process.kill(old.pid!, 0)).toBe(true);
+    expect(await paired(otherPublic)).toEqual(before);
+
+    const wrong = prepareRelayWatchdogInstall(oldUnit, otherHealth);
+    await expect(box.run(wrong.script, environment())).rejects.toMatchObject({ stderr: expect.stringContaining("must own") });
+    await recordCommand(["node", "/opt/other/application.mjs"]);
+    await expect(box.run(plan.script, environment())).rejects.toMatchObject({ stderr: expect.stringContaining("enabled relay process") });
+    await recordCommand();
+    await expect(box.run(plan.script, environment({ FIXTURE_PREVIOUS_TIMER: "disabled" }))).rejects.toMatchObject({
+      stderr: expect.stringContaining("already has a health timer"),
+    });
+    expect((await box.run(plan.script, environment())).stdout).toContain(`TAROBIRD_WATCHDOG ${plan.timer} enabled`);
+    expect((await box.run(plan.script, environment())).stdout).toContain("already-installed");
+    expect(await readFile(servicePath, "utf8")).toBe(initialUnit);
+
+    await tick({ FIXTURE_ENABLED: "disabled" });
+    await tick({ FIXTURE_ACTIVE: "inactive" });
+    await tick({ FIXTURE_OWNER: String(sibling.pid) });
+    expect(await requested()).toBe("");
+    await tick(); await tick();
+    expect(await requested()).toBe("");
+    await tick();
+    expect(await requested()).toBe(oldUnit + "\n");
+    await tick(); await tick(); await tick();
+    expect(await requested()).toBe(oldUnit + "\n");
+    expect(await paired(otherPublic)).toEqual(before);
+
+    // The service manager fixture applies the watchdog's exact restart request.
+    await close(old);
+    await expect.poll(() => legacyTunnel.online).toBe(false);
+    old = start(oldConfig);
+    await recordCommand();
+    await expect.poll(() => legacyTunnel.online && siblingTunnel.online, { timeout: 6000 }).toBe(true);
+    expect(await paired(publicPort)).toEqual(before);
+    expect(await paired(otherPublic)).toEqual(before);
+    expect(await readFile(oldConfig, "utf8")).toBe(initialConfig);
+    expect(await readFile(base.tls.cert)).toEqual(relayPair.cert);
+    legacyTunnel.stop();
+    await expect.poll(async () => (await health(healthPort)).connected).toBe(false);
+    await tick(); await tick(); await tick();
+    expect(await requested()).toBe(oldUnit + "\n");
+    expect(await paired(otherPublic)).toEqual(before);
+    await expect(stat(path.join(runtime, "restarted"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { legacyTunnel.stop(); siblingTunnel.stop(); await Promise.all([close(old), close(sibling), hub.close()]); }
+}, 30_000);
+
+test("the manual watchdog names different service instances separately and rejects ambiguous targets", () => {
+  expect(prepareRelayWatchdogInstall("relay@first.service", 20001).timer)
+    .not.toBe(prepareRelayWatchdogInstall("relay@second.service", 20002).timer);
+  for (const value of ["relay@.service", "relay*.service", "--all", "relay.service; true", "tarocub-relay.service"]) {
+    expect(() => prepareRelayWatchdogInstall(value, 20001)).toThrow();
+  }
 });
 
 test("runtime resolution pins official LTS checksums and remote status uses the configured loopback health endpoint", async () => {

@@ -7,6 +7,7 @@ import { RELAY_MAX_HOSTS, relayHosts, relayScreenUdpSchema, relayServerSchema } 
 import { ntfyDeploymentSchema, peerRelayDeploymentSchema, prepareCompanions } from "./companions.js";
 import { companionStatusSchema } from "./health.js";
 import { relayUpdateConfigSchema } from "./update.js";
+import { relayWatchdog } from "./watchdog.js";
 
 const runtimeSchema = z.object({ version: z.string().regex(/^24\.\d+\.\d+$/), x64: z.string().regex(/^[a-f0-9]{64}$/), arm64: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const relayDeploymentSchema = z.object({ relay: relayServerSchema, runtime: runtimeSchema.optional(), updates: relayUpdateConfigSchema.optional(), ntfy: ntfyDeploymentSchema.optional(), peerRelay: peerRelayDeploymentSchema.optional() }).strict();
@@ -140,9 +141,8 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 `;
-  const health = `#!/bin/sh\nset -eu\n${companions.health}if ! curl --fail --silent --max-time 5 http://127.0.0.1:${healthPort}/health >/dev/null; then systemctl restart tarocub-relay.service; fi\n`;
-  const healthUnit = "[Unit]\nDescription=Check the TaroBird relay process\n[Service]\nType=oneshot\nExecStart=/usr/bin/flock -n -E 0 /opt/tarocub-relay/deploy.lock /opt/tarocub-relay/check-health\n";
-  const healthTimer = "[Unit]\nDescription=TaroBird relay health interval\n[Timer]\nOnBootSec=60\nOnUnitActiveSec=60\nRandomizedDelaySec=5\n[Install]\nWantedBy=timers.target\n";
+  const watchdog = relayWatchdog("tarocub-relay.service", healthPort,
+    { name: "tarocub-relay-health", script: `${root}/check-health`, lock: `${root}/deploy.lock` }, companions.health);
   const updateUnit = `[Unit]\nDescription=Install a signed TaroBird relay release\nAfter=network-online.target\n[Service]\nType=oneshot\nExecStart=${root}/current/node ${root}/current/relay.mjs update --config ${root}/updates.json\nTimeoutStartSec=180\nSuccessExitStatus=75\nUMask=0077\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=${root}\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n`;
   const updateTimer = "[Unit]\nDescription=Daily signed TaroBird relay updates\n[Timer]\nOnBootSec=15min\nOnUnitActiveSec=24h\nRandomizedDelaySec=1h\nPersistent=true\n[Install]\nWantedBy=timers.target\n";
   const firewallService = "[Unit]\nDescription=TaroBird dedicated relay firewall\nBefore=tarocub-relay.service\nAfter=network-pre.target\nWants=network-pre.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/opt/tarocub-relay/apply-firewall\n[Install]\nWantedBy=multi-user.target\n";
@@ -172,13 +172,13 @@ ${checkInstalledTransport}stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl xz-utils nftables unattended-upgrades util-linux
+apt-get install -y -qq ca-certificates curl iproute2 xz-utils nftables unattended-upgrades util-linux
 install -d -m 0755 ${root}/releases
 if ! id tarocub-relay >/dev/null 2>&1; then useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tarocub-relay; fi
 test "$(id -u tarocub-relay)" != 0
 test "$(getent passwd tarocub-relay | cut -d: -f6,7)" = '/nonexistent:/usr/sbin/nologin' || { echo 'Existing tarocub-relay account is not a dedicated service account' >&2; exit 1; }
 ${Object.entries(files).map(([name, value]) => encodedFile(name, value)).join("")}
-${encodedFile("relay.service", unit)}${encodedFile("health", health)}${encodedFile("health.service", healthUnit)}${encodedFile("health.timer", healthTimer)}${encodedFile("firewall.service", firewallService)}${encodedFile("firewall-apply", firewallApply)}
+${encodedFile("relay.service", unit)}${encodedFile("health", watchdog.check)}${encodedFile("health.service", watchdog.service)}${encodedFile("health.timer", watchdog.timer)}${encodedFile("firewall.service", firewallService)}${encodedFile("firewall-apply", firewallApply)}
 ${Object.entries(companions.transient).map(([name, value]) => encodedFile(name, value)).join("")}
 ${Object.entries(companions.units).map(([name, value]) => encodedFile(name, value)).join("")}
 ${config.updates ? encodedFile("updates.json", JSON.stringify(config.updates) + "\n") + encodedFile("update.service", updateUnit) + encodedFile("update.timer", updateTimer) : ""}
@@ -213,6 +213,8 @@ if test -n "$previous"; then
 fi
 managed_files='${["/etc/systemd/system/tarocub-relay.service", "/etc/systemd/system/tarocub-relay-health.service", "/etc/systemd/system/tarocub-relay-health.timer", "/etc/systemd/system/tarocub-relay-firewall.service", "/etc/systemd/system/tarocub-relay-update.service", "/etc/systemd/system/tarocub-relay-update.timer", "/etc/systemd/system/tarocub-ntfy.service", "/etc/systemd/system/tarocub-tailscaled.service", `${root}/check-health`, `${root}/apply-firewall`, `${root}/firewall.nft`, `${root}/updates.json`].join(" ")}'
 managed_services='tarocub-relay.service tarocub-relay-health.timer tarocub-relay-firewall.service tarocub-relay-update.timer tarocub-ntfy.service tarocub-tailscaled.service'
+new_health_timer=0
+if ! test -e /etc/systemd/system/tarocub-relay-health.timer; then new_health_timer=1; fi
 mkdir "$stage/backup" "$stage/service-state"
 for file in $managed_files; do
  if test -L "$file"; then echo 'Managed file must not be a symlink' >&2; exit 1; fi
@@ -251,9 +253,6 @@ for file in ${service === "tarocub-ntfy.service" ? "ntfy ntfy.json ntfy-cert.pem
 changed=0
 install_changed() { if ! cmp -s "$1" "$2"; then install -o root -g root -m "$3" "$1" "$2"; changed=1; fi; }
 install_changed "$stage/relay.service" /etc/systemd/system/tarocub-relay.service 0644
-install_changed "$stage/health" ${root}/check-health 0755
-install_changed "$stage/health.service" /etc/systemd/system/tarocub-relay-health.service 0644
-install_changed "$stage/health.timer" /etc/systemd/system/tarocub-relay-health.timer 0644
 install_changed "$stage/firewall.service" /etc/systemd/system/tarocub-relay-firewall.service 0644
 install_changed "$stage/firewall-apply" ${root}/apply-firewall 0755
 ${config.updates ? `install_changed "$stage/updates.json" ${root}/updates.json 0600\ninstall_changed "$stage/update.service" /etc/systemd/system/tarocub-relay-update.service 0644\ninstall_changed "$stage/update.timer" /etc/systemd/system/tarocub-relay-update.timer 0644` : "systemctl disable --now tarocub-relay-update.timer >/dev/null 2>&1 || true"}
@@ -277,13 +276,17 @@ firewall_changed=0
 if ! cmp -s "$stage/firewall.nft" ${root}/firewall.nft; then install -m 0600 "$stage/firewall.nft" ${root}/firewall.nft; firewall_changed=1; fi
 ${root}/apply-firewall
 if test "$previous" != "$release"; then ln -sfn "$release" ${root}/next; mv -Tf ${root}/next ${root}/current; changed=1; fi
+relay_changed=$changed
+install_changed "$stage/health" ${root}/check-health 0755
+install_changed "$stage/health.service" /etc/systemd/system/tarocub-relay-health.service 0644
+install_changed "$stage/health.timer" /etc/systemd/system/tarocub-relay-health.timer 0644
 systemctl daemon-reload
 ${companions.services.map((service, i) => `systemctl enable ${service} >/dev/null
 if test "$companion_changed_${i}" = 1; then systemctl restart ${service}; else systemctl start ${service}; fi`).join("\n")}
 ${companions.activate}
-systemctl enable tarocub-relay.service tarocub-relay-health.timer tarocub-relay-firewall.service >/dev/null
-if test "$changed" = 1; then systemctl restart tarocub-relay.service; else systemctl start tarocub-relay.service; fi
-systemctl start tarocub-relay-health.timer
+systemctl enable tarocub-relay.service tarocub-relay-firewall.service >/dev/null
+if test "$relay_changed" = 1; then systemctl restart tarocub-relay.service; else systemctl start tarocub-relay.service; fi
+if test "$new_health_timer" = 1; then systemctl enable --now tarocub-relay-health.timer >/dev/null; fi
 ${config.updates ? "systemctl enable --now tarocub-relay-update.timer >/dev/null" : ""}
 healthy=0
 for attempt in 1 2 3 4 5 6 7 8 9 10; do if systemctl is-active --quiet tarocub-relay.service && curl --fail --silent --max-time 2 http://127.0.0.1:${healthPort}/health > "$stage/status.json"; then healthy=1; break; fi; sleep 1; done
