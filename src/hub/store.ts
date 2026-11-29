@@ -1,3 +1,4 @@
+import { cleanAntigravityGoalResult, isAntigravityGoalClear } from "./antigravity-goal-result.js";
 import { groupRecipientKeysSchema } from "../client-protocol/group-recipients.js";
 import { hostT } from "../locales/index.js";
 import { workbenchContextSchema, type WorkbenchContext } from "../client-protocol/workbench.js";
@@ -110,8 +111,76 @@ export class HubStore {
       await store.db.serial(async () => {
         await store.db.run("INSERT OR IGNORE INTO users VALUES ('owner', 'Owner', 'owner')");
       });
+      await store.repairAntigravityGoalResults();
       return store;
     } catch (error) { await store.db.close().catch(() => undefined); throw error; }
+  }
+  private async repairAntigravityGoalResults(): Promise<void> {
+    await this.db.transaction(async () => {
+      if (await this.db.get("SELECT 1 FROM meta WHERE key='agy_goal_cancellation_repaired'")) return;
+      const repaired = new Map<string, Set<string>>();
+      if (await this.db.get("SELECT 1 FROM bots WHERE engine='antigravity' LIMIT 1")) {
+        const candidates = await this.db.all<MessageRow & { source_blocks: string }>(`
+          SELECT m.*,source.blocks_json AS source_blocks FROM messages m
+          JOIN bots b ON b.id=m.author_id AND b.engine='antigravity'
+          JOIN messages source ON source.id=m.reply_to AND source.conversation_id=m.conversation_id
+          WHERE m.author_type='bot' AND m.status='complete' AND source.author_type='user'
+            AND source.forwarded_json IS NULL AND source.bot_source_json IS NULL
+            AND instr(m.blocks_json,'GOAL_CANCELLED')>0`);
+        for (const row of candidates) {
+          if (!this.isAntigravityGoalSource(row.source_blocks)) continue;
+          let prior: Message;
+          try { prior = this.decodeMessage(row); } catch { continue; }
+          const blocks = cleanAntigravityGoalResult(prior.blocks);
+          if (blocks === prior.blocks) continue;
+          const message = { ...prior, blocks, version: prior.version + 1 };
+          await this.saveMessage(message);
+          const ids = repaired.get(message.conversationId) ?? new Set<string>();
+          ids.add(message.id);
+          repaired.set(message.conversationId, ids);
+          // Existing clients may already cache the old card and its preview.
+          await this.append(message.conversationId, "message.updated", message, false);
+        }
+      }
+      // One replay scan per affected conversation. Historical event envelopes
+      // may be from older clients. Do not let damaged/unrecognized rows block
+      // opening the Hub, or guess their command provenance.
+      for (const [conversationId, ids] of repaired) {
+        const events = await this.db.all<{ seq: number; payload_json: string }>(`
+          SELECT seq,payload_json FROM events WHERE conversation_id=?
+            AND kind IN ('message.created','message.updated') AND instr(payload_json,'GOAL_CANCELLED')>0`, [conversationId]);
+        for (const event of events) {
+          let value: unknown;
+          try { value = JSON.parse(event.payload_json); } catch { continue; }
+          const parsed = messageSchema.safeParse(value);
+          if (!parsed.success || !ids.has(parsed.data.id)) continue;
+          const payload = parsed.data;
+          const blocks = cleanAntigravityGoalResult(payload.blocks);
+          if (blocks !== payload.blocks) {
+            await this.db.run("UPDATE events SET payload_json=? WHERE conversation_id=? AND seq=?", [
+              JSON.stringify({ ...payload, blocks }), conversationId, event.seq,
+            ]);
+          }
+        }
+      }
+      await this.db.run("INSERT INTO meta VALUES('agy_goal_cancellation_repaired','1')");
+    });
+  }
+  private isAntigravityGoalSource(json: string): boolean {
+    let blocks: unknown;
+    try { blocks = JSON.parse(json); } catch { return false; }
+    const source = Array.isArray(blocks) && blocks.length === 1 ? blocks[0] : undefined;
+    return source?.type === "text" && typeof source.text === "string" && isAntigravityGoalClear(source.text);
+  }
+  private async antigravityGoalBlocks(botId: string, conversationId: string, replyTo: string | undefined, blocks: Block[]): Promise<Block[]> {
+    if (!replyTo) return blocks;
+    const cleaned = cleanAntigravityGoalResult(blocks);
+    if (cleaned === blocks) return blocks;
+    const source = await this.db.get<{ blocks_json: string }>(`
+      SELECT m.blocks_json FROM messages m JOIN bots b ON b.id=? AND b.engine='antigravity'
+      WHERE m.id=? AND m.conversation_id=? AND m.author_type='user'
+        AND m.forwarded_json IS NULL AND m.bot_source_json IS NULL`, [botId, replyTo, conversationId]);
+    return source && this.isAntigravityGoalSource(source.blocks_json) ? cleaned : blocks;
   }
   subscribe(listener: (event: HubEvent) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private emit(event: HubEvent): void { for (const listener of this.listeners) { try { listener(event); } catch { /* A socket failure cannot roll back a committed event. */ } } }
@@ -1217,7 +1286,7 @@ export class HubStore {
       if (old) return { message: old };
       throw new HubError("delivery_already_failed", 409);
     }
-    const message = messageSchema.parse({ id: input.id ?? newId("msg"), conversationId: input.conversationId, authorId: botId, authorType: "bot", blocks: input.status === "deleted" ? [] : input.blocks, status: input.status ?? "complete", version: input.version ?? ((old?.version ?? 0) + 1), ...(replyTo ? { replyTo } : {}), createdAt: old?.createdAt ?? Date.now() });
+    const message = messageSchema.parse({ id: input.id ?? newId("msg"), conversationId: input.conversationId, authorId: botId, authorType: "bot", blocks: input.status === "deleted" ? [] : await this.antigravityGoalBlocks(botId, input.conversationId, replyTo, input.blocks), status: input.status ?? "complete", version: input.version ?? ((old?.version ?? 0) + 1), ...(replyTo ? { replyTo } : {}), createdAt: old?.createdAt ?? Date.now() });
     validatePublication?.(message.blocks, old?.blocks ?? []);
     await this.saveMessage(message);
     return { message, event: await this.append(input.conversationId, old ? "message.updated" : "message.created", message) };
