@@ -554,7 +554,6 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const terminalEligible = terminalAllowed && !!selected && !connection.isReadOnly && !current?.archived && !(current?.parentId && conversations.find((c) => c.id === current.parentId)?.archived);
   const terminalVisible = terminalEligible && rightMode === "terminal" && visible && !details && searchResults === undefined && !settings;
   const [screenOpened, setScreenOpened] = useState(false);
-  const screenVisible = screenOpened && rightMode === "screen" && visible && (!phone || isMobileScreenApp()) && (!pane || !isMobileScreenApp() && pane.expanded) && !details && searchResults === undefined && !settings;
   const closeScreen = () => {
     // The remote viewer is shared within this Host workspace. Closing that
     // viewer must also retire other conversations' references to it.
@@ -686,6 +685,11 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   }, [selected, side.shown]);
   const sideCanOpen = !!sideEligible && !phone && !!side.capability?.supported;
   const sideVisible = rightMode === "side" && side.shown && !!sideEligible && !phone && !details && searchResults === undefined;
+  // Desktop (owner, 2026-11-29): an open remote screen belongs to this Host, not to one conversation. It is the
+  // right column of every conversation here until it is closed. A panel chosen in a conversation (a side
+  // conversation included) shows instead, and closing that panel shows the screen again.
+  const screenFollowsHost = screenOpened && !pane && !phone && !isMobileScreenApp() && !!current && rightMode === "side" && !sideVisible;
+  const screenVisible = screenOpened && (rightMode === "screen" || screenFollowsHost) && visible && (!phone || isMobileScreenApp()) && (!pane || !isMobileScreenApp() && pane.expanded) && !details && searchResults === undefined && !settings;
   const workspaceRailTrigger = useRef<HTMLButtonElement>(null);
   const workspaceTakesFocus = useRef(false);
   const workspaceId = `conversation-workspace-${useId()}`;
