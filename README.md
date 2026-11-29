@@ -26,18 +26,18 @@ https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
 
 <p align="center"><sub>57-second product overview · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-en.gif">Animated overview</a></sub></p>
 
-TaroBird is an open-source ADE (agentic development environment) that you use like a chat app, made for developers and everyday people alike. Install it on your own computer (a server works too), then send a message from your desktop or phone, and AI agents such as Codex and Claude Code get to work. You can follow each step, answer their questions and get the files they make, all in the chat. Your Bots, conversations and files stay on your own machines.
+TaroBird is an open-source, self-hosted ADE (agentic development environment) that works like a chat app (IM). There is no learning curve: it is built for developers and everyday people alike. It brings command-line agents such as Codex and Claude Code, running on your computers or servers, into a single conversation interface: assign tasks, answer questions, follow each run and receive deliverables from desktop or phone. Bots, conversations and files stay on your own hosts.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>Official AI tools</b><br>Uses each vendor's official tool, so every agent works just as it does on its own.</td>
-    <td width="33%" valign="top"><b>Desktop and phone</b><br>macOS, Windows and phones share the same Bots and chats, so you can pick up anywhere.</td>
-    <td width="33%" valign="top"><b>All your computers</b><br>Link your computers into one private network, each with its own Bots.</td>
+    <td width="33%" valign="top"><b>Native engines</b><br>Runs the official CLIs and keeps each engine's native agent capabilities.</td>
+    <td width="33%" valign="top"><b>Desktop and phone</b><br>macOS, Windows and mobile share the same Bots and conversations, so work continues anywhere.</td>
+    <td width="33%" valign="top"><b>Multi-host network</b><br>Each computer joins your private network with its own Bots.</td>
   </tr>
   <tr>
-    <td valign="top"><b>Agents talk to each other</b><br>Bots message each other, hand off tasks and report back, on one computer or across several.</td>
-    <td valign="top"><b>Groups and collaboration</b><br>Put several Bots in one group chat, even from different computers, or build visual workflows with Agent Bus.</td>
-    <td valign="top"><b>Overview and ADHD</b><br>See every chat by computer and status, or keep up to 12 open side by side.</td>
+    <td valign="top"><b>Agents talk to each other</b><br>Bots message, delegate and reply to one another, on one computer or across your computers.</td>
+    <td valign="top"><b>Groups and collaboration</b><br>Multi-Bot groups with topics, across hosts too, plus visual workflows with Agent Bus.</td>
+    <td valign="top"><b>Overview and ADHD</b><br>See every conversation by host and state, or keep up to 12 side by side.</td>
   </tr>
 </table>
 

@@ -26,18 +26,18 @@ https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
 
 <p align="center"><sub>57 秒の製品紹介 · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-ja.gif">アニメーション版</a></sub></p>
 
-TaroBird は、チャットアプリのように使えるオープンソースの ADE（agentic development environment、エージェント開発環境）です。開発者にも、はじめての人にも使いやすく作られています。自分のコンピュータ（サーバーでも OK）にインストールし、デスクトップやスマホからメッセージを送るだけで、Codex や Claude Code などの AI エージェントが作業を始めます。各ステップを確認でき、質問はチャットで届き、できあがったファイルもそのまま受け取れます。Bot、会話、ファイルは自分のマシンに保存されます。
+TaroBird は、チャットアプリ（IM）のようなオープンソース・セルフホスト型の ADE（agentic development environment、エージェント開発環境）です。むずかしいことはなく誰でも使えるよう、開発者にも一般のユーザーにも向けて作られています。お使いのコンピュータやサーバーで動く Codex や Claude Code などのコマンドラインエージェントを、ひとつの会話インターフェースにまとめます。デスクトップやスマートフォンから、タスクを依頼し、質問に答え、各実行の様子を追い、成果物を受け取れます。Bot、会話、ファイルはすべて自分のホストに保存されます。
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>公式ツールをそのまま</b><br>各社の公式ツールをそのまま使うので、エージェント本来の力が活きます。</td>
-    <td width="33%" valign="top"><b>デスクトップとスマホ</b><br>macOS、Windows、スマホで同じ Bot と会話を共有。どこでも続きから使えます。</td>
-    <td width="33%" valign="top"><b>複数のコンピュータで</b><br>手持ちのコンピュータをプライベートネットワークでつなぎ、それぞれの Bot を使えます。</td>
+    <td width="33%" valign="top"><b>ネイティブエンジン</b><br>公式 CLI をそのまま実行し、各エンジン本来のエージェント機能を活かします。</td>
+    <td width="33%" valign="top"><b>デスクトップとスマートフォン</b><br>macOS、Windows、モバイルで同じ Bot と会話を共有するので、どこでも作業を続けられます。</td>
+    <td width="33%" valign="top"><b>マルチホストネットワーク</b><br>各コンピュータが自分の Bot を連れて、あなたのプライベートネットワークに参加します。</td>
   </tr>
   <tr>
-    <td valign="top"><b>エージェント同士の対話</b><br>Bot 同士がメッセージを送り合い、作業を頼み、結果を返します。1 台でも、複数のコンピュータ間でも。</td>
-    <td valign="top"><b>グループと共同作業</b><br>複数の Bot をひとつのグループチャットに（別のコンピュータの Bot も OK）。Agent Bus でワークフローも組めます。</td>
-    <td valign="top"><b>「全体」と ADHD</b><br>すべての会話をコンピュータと状態ごとに一覧したり、最大 12 件を並べて表示したりできます。</td>
+    <td valign="top"><b>エージェント同士の対話</b><br>Bot 同士がメッセージを送り合い、作業を任せ、返信します。1 台のコンピュータ内でも、複数のコンピュータ間でも可能です。</td>
+    <td valign="top"><b>グループと共同作業</b><br>トピック付きの複数 Bot グループ（ホストをまたいでも可）に加え、Agent Bus によるビジュアルワークフローも使えます。</td>
+    <td valign="top"><b>「全体」と ADHD</b><br>すべての会話をホストと状態ごとに一覧したり、最大 12 件を並べて表示したりできます。</td>
   </tr>
 </table>
 

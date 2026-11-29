@@ -26,18 +26,18 @@ https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
 
 <p align="center"><sub>57 秒产品演示 · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-zh.gif">原版动图</a></sub></p>
 
-TaroBird 是一款开源的 ADE（Agentic Development Environment，智能体开发环境），用起来就像聊天软件：开发者顺手，普通人也会用。把它装在你自己的电脑上（服务器也行），在电脑或手机上发一句话，Codex、Claude Code 这些 AI 智能体就开始干活；每一步都看得到，有问题会在对话里问你，做好的文件直接发回来。Bot、对话和文件都留在你自己的机器上。
+TaroBird 是一款像聊天软件（IM）一样的开源、自托管 ADE（Agentic Development Environment，智能体开发环境）：没有门槛，人人都能用，开发者顺手，普通人也会上手。它把电脑或服务器上的 Codex、Claude Code 等命令行智能体，接入一个统一的对话界面：在桌面或手机上下达任务、回答提问、跟进执行过程、接收交付文件。Bot、对话与文件始终保存在你自己的主机上。
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>官方原版引擎</b><br>直接用各家官方工具，每个智能体原有的本事都在。</td>
-    <td width="33%" valign="top"><b>桌面与手机</b><br>macOS、Windows 和手机共用同一批 Bot 和对话，走到哪儿都能接着聊。</td>
-    <td width="33%" valign="top"><b>多台电脑一起用</b><br>把几台电脑连进你自己的私有网络，每台带着自己的 Bot。</td>
+    <td width="33%" valign="top"><b>原生引擎</b><br>直接运行官方 CLI，沿用各引擎原生的智能体能力。</td>
+    <td width="33%" valign="top"><b>桌面与手机</b><br>macOS、Windows 与手机共享同一批 Bot 和对话，随时接续处理。</td>
+    <td width="33%" valign="top"><b>多主机网络</b><br>每台电脑携带自己的 Bot 加入私有网络，统一调度。</td>
   </tr>
   <tr>
-    <td valign="top"><b>Agent 之间互相沟通</b><br>Bot 之间能互发消息、托付任务、带回结果，同一台电脑或跨电脑都行。</td>
-    <td valign="top"><b>群组与多 Bot 协作</b><br>把几个 Bot 拉进一个群，别的电脑上的也行；还能用 Agent Bus 搭可视化流程。</td>
-    <td valign="top"><b>全览与 ADHD</b><br>按电脑和状态看全部对话，或者让最多 12 个对话同屏并行。</td>
+    <td valign="top"><b>Agent 之间互相沟通</b><br>Bot 之间可以互发消息、托付任务、回传结果，同一台电脑或跨电脑都行。</td>
+    <td valign="top"><b>群组与多 Bot 协作</b><br>多 Bot 同群、按话题讨论，群成员可来自不同主机，也可用 Agent Bus 编排流程。</td>
+    <td valign="top"><b>全览与 ADHD</b><br>按主机和状态看全部对话，或让最多 12 个对话同屏并行。</td>
   </tr>
 </table>
 
