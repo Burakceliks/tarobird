@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ScreenRtcReceiver } from "../client/src/screen-rtc-receiver.js";
+import { SCREEN_RTC_HD_PROBE_MS } from "../src/client-protocol/screen-rtc-browser.js";
 import type { ScreenJoin } from "../src/client-protocol/remote-screen.js";
 import { SCREEN_RTC_SEQUENCE_START, type ScreenRtcFrame } from "../src/client-protocol/screen-rtc.js";
 
@@ -79,7 +80,7 @@ function fixture(currentJoin = join) {
     loseRoute: () => { dtlsState = "failed"; } };
 }
 
-beforeEach(() => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] }));
+beforeEach(() => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "performance"] }));
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it.each([true, false])("takes over only with a matching stamp and first picture (stamp first: %s)", async stampFirst => {
@@ -147,6 +148,7 @@ it("falls back to TCP once after a painted route fails and discards late frames 
 });
 
 it("keeps HD TCP until a full-size UDP picture and retires UDP when it shrinks", async () => {
+  vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo: async () => ({ supported: true }) } });
   const f = fixture({ ...join, quality: "sharp" });
   try {
     f.receiver.start({ width: 3072, height: 1920 });
@@ -163,5 +165,44 @@ it("keeps HD TCP until a full-size UDP picture and retires UDP when it shrinks",
   } finally {
     f.receiver.stop();
     f.releaseClose();
+  }
+});
+
+it.each([[2560, 1440], [1440, 2560]])("probes only the actual HD stream size %i×%i", async (width, height) => {
+  const f = fixture({ ...join, quality: "qhd" });
+  const decodingInfo = vi.fn(async (config: MediaDecodingConfiguration) => ({
+    supported: config.video?.width === width && config.video?.height === height,
+  }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
+  try {
+    await expect(f.receiver.start({ width, height })).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(decodingInfo).toHaveBeenCalledExactlyOnceWith({
+      type: "webrtc", video: expect.objectContaining({ contentType: "video/VP8", width, height, framerate: 30 }),
+    });
+    expect(f.request).toHaveBeenCalledWith(expect.objectContaining({ type: "prepare" }), expect.any(AbortSignal));
+  } finally {
+    f.receiver.stop(); f.releaseClose();
+  }
+});
+
+it.each(["unsupported", "timeout", "stop"] as const)("keeps HD UDP idle on %s and ignores a late decoder result", async reason => {
+  const f = fixture({ ...join, quality: "sharp" });
+  let settle!: (supported: boolean) => void;
+  const probe = new Promise<object>(resolve => { settle = supported => resolve({ supported }); });
+  vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo: () => probe } });
+  try {
+    const starting = f.receiver.start({ width: 3072, height: 1920 });
+    expect(f.request).not.toHaveBeenCalled();
+    if (reason === "stop") f.receiver.stop();
+    else if (reason === "unsupported") settle(false);
+    else await vi.advanceTimersByTimeAsync(SCREEN_RTC_HD_PROBE_MS);
+    await expect(starting).resolves.toBe(false);
+    settle(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.request).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    f.receiver.stop(); f.releaseClose();
   }
 });

@@ -25,7 +25,7 @@ import { helperEnvironment } from '../helper-rpc.mjs';
 
 const { values } = parseArgs({ options: { lab: { type: 'string' }, electron: { type: 'string' }, browser: { type: 'string' }, mode: { type: 'string' },
   'before-confirm': { type: 'string' }, quality: { type: 'string' }, 'legacy-peer': { type: 'string' }, 'no-hd-encoder': { type: 'boolean' }, 'udp-disabled': { type: 'boolean' }, 'deny-all-udp': { type: 'boolean' },
-  'sustain-seconds': { type: 'string' }, 'disable-while-playing': { type: 'boolean' } } });
+  'sustain-seconds': { type: 'string' }, 'disable-while-playing': { type: 'boolean' }, 'stall-hd-decoder': { type: 'boolean' } } });
 if (!values.lab || !values.electron || !['chromium', 'webkit'].includes(values.browser ?? 'chromium') || !['relay', 'lan'].includes(values.mode ?? 'relay')) throw new Error('usage: --lab <private .noindex dir> --electron <executable> [--browser chromium|webkit] [--mode relay|lan]');
 const mode = values.mode ?? 'relay', engine = values.browser ?? 'chromium';
 const beforeConfirm = values['before-confirm'], quality = values.quality, legacy = values['legacy-peer'];
@@ -40,6 +40,9 @@ if (!Number.isInteger(duration) || duration < 0 || duration > 120) throw new Err
 const disableWhilePlaying = values['disable-while-playing'];
 if (disableWhilePlaying && (!quality || mode !== 'relay' || legacy || noHdEncoder || udpDisabled || denyAllUdp))
   throw new Error('--disable-while-playing requires an HD relay session with UDP enabled');
+const stallHdDecoder = values['stall-hd-decoder'] === true;
+if (stallHdDecoder && (!quality || legacy || noHdEncoder || denyAllUdp || disableWhilePlaying))
+  throw new Error('--stall-hd-decoder requires an HD session without another injected UDP failure');
 const prepareModes = [];
 const [expectedWidth, expectedHeight] = quality === 'qhd' ? [2560, 1440] : quality === 'sharp' ? [3072, 1920] : [640, 360];
 if (beforeConfirm && (mode !== 'relay' || !['drop', 'timeout'].includes(beforeConfirm))) throw new Error('--before-confirm requires relay mode and drop or timeout');
@@ -177,6 +180,19 @@ try {
   if (denied.status !== 403) throw new Error('ungranted device could reach signaling');
   browser = await (engine === 'webkit' ? webkit : chromium).launch();
   const page = await browser.newPage(engine === 'webkit' ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } });
+  if (quality) await page.addInitScript(({ width, height, stall }) => {
+    const capabilities = navigator.mediaCapabilities, native = capabilities.decodingInfo.bind(capabilities);
+    window.hdDecodeProbes = [];
+    capabilities.decodingInfo = config => {
+      if (config.type !== 'webrtc') return native(config);
+      window.hdDecodeProbes.push({ width: config.video?.width, height: config.video?.height, paintedTcp: window.receipt?.tcpAcks > 0 });
+      if (stall) return new Promise(() => {});
+      // The fixture supports this orientation only. Its real browser decoder
+      // still has to accept and decode full-size frames in that orientation.
+      if (config.video?.width !== width || config.video?.height !== height) return Promise.resolve({ supported: false });
+      return native(config);
+    };
+  }, { width: expectedWidth, height: expectedHeight, stall: stallHdDecoder });
   if (beforeConfirm) await page.addInitScript(() => {
     // Exercise the viewer's older WebKit feature surface in Chromium.
     delete AbortSignal.any;
@@ -243,7 +259,8 @@ try {
       progressingSamples: samples.length - 1, cpuSamples: cpu.length, captureCpuPercent: summary('captureCpu'), electronCpuPercent: summary('appCpu') };
   };
   let report;
-  if (legacy || noHdEncoder || udpDisabled || denyAllUdp) {
+  if (legacy || noHdEncoder || udpDisabled || denyAllUdp || stallHdDecoder) {
+    if (stallHdDecoder && !udpDisabled) await page.waitForFunction(() => window.receipt?.value?.rtcHdDecoderUnavailable);
     if (noHdEncoder) await wait(() => rejectedEncoderOffer);
     if (denyAllUdp) await wait(() => prepareModes.length >= 4);
     const before = await page.evaluate(() => window.receipt?.tcpAcks ?? 0);
@@ -255,7 +272,7 @@ try {
     const sessions = (await hub.remoteScreen.status(remote.session)).sessions;
     if (actual.peer || actual.udpAcks || actual.closed || denied.status !== 403
       || actual.value.width !== expectedWidth || actual.value.height !== expectedHeight || sessions.length !== 1 || sessions[0].id !== join.session.id
-      || (udpDisabled || legacy) && prepareModes.length
+      || (udpDisabled || legacy || stallHdDecoder) && prepareModes.length
       || denyAllUdp && prepareModes.join(',') !== 'lan,tailscale,p2p,relay') throw new Error('HD TCP-only or fallback assertion failed');
     report = { quality, legacy, ...(noHdEncoder ? { rejectedEncoderOffer } : {}), udpEnabled: Boolean(policy?.udpBoost), prepareModes,
       tcpAcks: actual.tcpAcks, codec: actual.value.metrics.codec, width: actual.value.width, height: actual.value.height,
@@ -388,6 +405,14 @@ try {
       udpMetrics: udp.value.metrics, relayBytes, confirmedControl: true, closedSockets: after.closed,
       ...(mode === 'relay' ? { fallbackTcpAcks: after.tcpAcks - before, blackFrames: after.blackFrames,
         sampledCanvasFrames: after.watchedFrames } : {}) };
+  }
+  if (quality) {
+    const probes = await page.evaluate(() => window.hdDecodeProbes);
+    if (probes.length !== (legacy || udpDisabled ? 0 : 1)
+      || probes.some(probe => !probe.paintedTcp || probe.width !== expectedWidth || probe.height !== expectedHeight))
+      throw new Error('HD decoder probed before TCP paint or at a different geometry');
+    report.hdDecodeProbes = probes;
+    if (stallHdDecoder) report.stallHdDecoder = true;
   }
   if (pageErrors.length) throw new Error('fixture page errors: ' + pageErrors.join(', '));
   await writeFile(path.join(run, 'result.json'), JSON.stringify(report, null, 2) + '\n');

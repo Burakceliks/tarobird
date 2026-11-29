@@ -1,7 +1,7 @@
 import type { ScreenJoin } from "../../src/client-protocol/remote-screen.js";
 import { screenRtcAnswerText, screenRtcDirection, screenRtcHasRoute, screenRtcModeSchema, screenRtcPrepareSchema, screenRtcAnswerSchema,
-  type ScreenRtcMode, type ScreenRtcFrame } from "../../src/client-protocol/screen-rtc.js";
-import { screenRtcCodecs, screenRtcConfiguration, screenRtcGather, screenRtcSelectedRoute } from "../../src/client-protocol/screen-rtc-browser.js";
+  SCREEN_RTC_HD_MAX_FPS, type ScreenRtcMode, type ScreenRtcFrame } from "../../src/client-protocol/screen-rtc.js";
+import { screenRtcCodecs, screenRtcConfiguration, screenRtcGather, screenRtcHdSupported, screenRtcSelectedRoute } from "../../src/client-protocol/screen-rtc-browser.js";
 import { screenQualityProfile } from "../../src/client-protocol/screen-quality.js";
 import { anySignal, timeoutSignal } from "./abort-signals.js";
 
@@ -37,16 +37,18 @@ export class ScreenRtcReceiver {
     private readonly onDraw: (value: RtcDraw) => void, private readonly onReceipt: (stamp: ScreenRtcFrame) => void,
     private readonly onStats: (value: RtcStats) => void, private readonly onFallback: () => void) {}
 
-  start(tcpSize?: { width: number; height: number }): void {
-    if (this.started || this.life.signal.aborted) return;
-    // The authenticated TCP stream establishes the expected physical size.
-    // Do not promote a scaled-down HD frame.
-    if (screenQualityProfile(this.join.quality).h264Only) {
-      if (!tcpSize) return;
-      this.requiredSize = { width: tcpSize.width, height: tcpSize.height };
-    }
+  async start(tcpSize?: { width: number; height: number }): Promise<boolean> {
+    const signal = this.life.signal, profile = screenQualityProfile(this.join.quality);
+    if (this.started || signal.aborted || (profile.h264Only && !tcpSize)) return false;
     this.started = true;
+    // The authenticated TCP picture establishes the expected physical size.
+    // Ask only about this orientation, then reject any scaled-down HD frame.
+    if (profile.h264Only && tcpSize) {
+      const { width, height } = this.requiredSize = { width: tcpSize.width, height: tcpSize.height };
+      if (!await screenRtcHdSupported("decoding", width, height, profile.bitrate, SCREEN_RTC_HD_MAX_FPS, signal) || signal.aborted) return false;
+    }
     void this.run();
+    return true;
   }
 
   receive(stamp: ScreenRtcFrame): void {

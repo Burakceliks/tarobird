@@ -28,13 +28,28 @@ export function screenRtcCodecs(codecs: RtcCodec[] | undefined): RtcCodec[] {
   return usable.some(value => value.mimeType.toLowerCase() === "video/vp8") ? usable : [];
 }
 
+export const SCREEN_RTC_HD_PROBE_MS = 1000;
+
 /** RTP has its own codec capability, independent of the TCP WebCodecs path.
- * A positive probe is provisional: require actual full-size decoded frames. */
-export async function screenRtcHdSupported(direction: "encoding" | "decoding", width: number, height: number, bitrate: number, framerate: number) {
+ * A positive probe is provisional: require actual full-size decoded frames.
+ * MediaCapabilities cannot cancel its native query. Stop waiting on timeout or
+ * session retirement, and ignore the late result. */
+export async function screenRtcHdSupported(direction: "encoding" | "decoding", width: number, height: number, bitrate: number, framerate: number, signal: AbortSignal) {
+  if (signal.aborted) return false;
   try {
     const config = { type: "webrtc" as const, video: { contentType: "video/VP8", width, height, bitrate, framerate } };
     const capabilities = navigator.mediaCapabilities;
-    return (await (direction === "encoding" ? capabilities.encodingInfo(config) : capabilities.decodingInfo(config))).supported;
+    const probe = direction === "encoding" ? capabilities.encodingInfo(config) : capabilities.decodingInfo(config);
+    return await new Promise<boolean>(resolve => {
+      const finish = (supported: boolean) => {
+        clearTimeout(timer); signal.removeEventListener("abort", cancel); resolve(supported);
+      };
+      const cancel = () => finish(false);
+      const timer = setTimeout(cancel, SCREEN_RTC_HD_PROBE_MS);
+      signal.addEventListener("abort", cancel, { once: true });
+      void probe.then(info => finish(info?.supported === true), cancel);
+      if (signal.aborted) cancel();
+    });
   } catch { return false; }
 }
 

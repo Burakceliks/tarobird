@@ -639,3 +639,30 @@ test("shows viewers where UDP boost is configured before connecting", async ({ p
   await expect(menu.getByText("在被控电脑的「屏幕控制设置」中更改 UDP 加速。")).toBeVisible();
   await expect(menu.getByRole("checkbox", { name: /UDP/ })).toHaveCount(0);
 });
+
+test("the HD decoder probe can time out while the viewer keeps its TCP picture", async ({ page }) => {
+  await page.getByRole("button", { name: "断开", exact: true }).click();
+  await page.evaluate(() => {
+    const fixture = (window as any).screenFixture, connection = (window as any).screenConnection;
+    fixture.hostUdpStatus = { enabled: true, state: "fallback_tcp", route: "tcp_vps_relay" };
+    fixture.rtcRequests = 0;
+    const open = connection.screenOpen;
+    connection.screenOpen = async (input: unknown) => {
+      const result = await open(input);
+      return { ...result, join: { ...result.join, rtc: true }, rtcSignaling: {
+        request: async () => { fixture.rtcRequests++; throw new Error("unexpected UDP request"); },
+        signOffer: async () => "", verifyAnswer: () => false,
+      } };
+    };
+    Object.defineProperty(navigator.mediaCapabilities, "decodingInfo", { value: () => new Promise(() => {}) });
+  });
+  await page.getByLabel("画面清晰度", { exact: true }).selectOption("qhd");
+  await page.getByRole("button", { name: "连接屏幕", exact: true }).click();
+  await expect(page.getByRole("button", { name: "开始控制", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "显示性能数据", exact: true }).click();
+  const overlay = page.getByRole("region", { name: "屏幕性能数据", exact: true });
+  await expect(overlay).toContainText("此查看端未确认当前尺寸的高清 UDP 解码");
+  await expect(overlay).toContainText("TCP · VPS 中转");
+  await expect(page.getByRole("button", { name: "开始控制", exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).screenFixture.rtcRequests)).toBe(0);
+});

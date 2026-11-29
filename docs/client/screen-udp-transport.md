@@ -36,8 +36,11 @@ keep H.264/WebCodecs as their TCP codec and independently negotiate VP8 over
 WebRTC. The Hub, capture App and viewer must all support HD UDP, and the
 opt-in applies to both paths. Old peers and runtimes without the required
 VP8 encoding or decoding capability keep the H.264 TCP stream. The initial
-visible picture is always TCP. The viewer switches to HD UDP only when a
-verified frame matches that session's TCP dimensions. The capture App
+visible picture is always TCP. Only an opted-in HD session probes the viewer's
+VP8 decoder, after that first picture and at its exact dimensions and orientation.
+The probe is limited to one second and stops waiting when the session retires.
+The viewer switches to HD UDP only when a verified frame matches that session's
+TCP dimensions. The capture App
 requests a 30 fps ceiling for HD UDP (or the lower accepted capture rate)
 and prioritizes retaining resolution under load. If Chromium scales the
 picture below the agreed dimensions, the viewer uses the TCP stream at the
@@ -95,6 +98,8 @@ or `--legacy-peer target` to exercise the previous capability contract. Use
 Use `--udp-disabled` to verify TCP with the default-off Host policy,
 `--disable-while-playing` to test a live switch-off while the relay remains
 reachable, and `--deny-all-udp` to exercise all four rejected UDP routes while TCP continues.
+Use `--stall-hd-decoder` to keep the viewer's desktop on TCP when the HD
+probe stalls. With `--udp-disabled` the stalled decoder must never be queried.
 Add `--sustain-seconds 20` to either HD media run or the default-off control
 run to sample full-size, progressing pictures and isolated Electron CPU.
 CPU readings cover the synthetic capture renderer and target process group.

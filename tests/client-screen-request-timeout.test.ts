@@ -139,12 +139,12 @@ describe("remote-screen HTTP calls have their own short bound", () => {
   });
 });
 
-it.each([true, false])("announces HD receive support (%s) only through an optional query", async supported => {
+it("opens the HTTP session without waiting for a stalled HD decoding probe", async () => {
   vi.stubGlobal("RTCPeerConnection", class {});
   vi.stubGlobal("HTMLVideoElement", class { requestVideoFrameCallback() {} });
   vi.stubGlobal("RTCRtpReceiver", function () {});
   Object.assign(globalThis.RTCRtpReceiver, { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8" }] }) });
-  const decodingInfo = vi.fn(async () => ({ supported }));
+  const decodingInfo = vi.fn(() => new Promise<MediaCapabilitiesDecodingInfo>(() => {}));
   vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
   const { value } = connection();
   const result = value.screenOpen(open).catch(error => error);
@@ -152,10 +152,9 @@ it.each([true, false])("announces HD receive support (%s) only through an option
   const call = network.calls.at(0)!;
   const url = new URL(call.route, "https://example.invalid");
   expect(url.searchParams.get("screenRtc")).toBe("1");
-  expect(url.searchParams.has("screenRtcHd")).toBe(supported);
+  expect(url.searchParams.get("screenRtcHd")).toBe("1");
   expect(JSON.parse(call.init.body as string)).toEqual(open);
-  expect(decodingInfo.mock.calls).toHaveLength(2);
-  expect(decodingInfo).toHaveBeenCalledWith({ type: "webrtc", video: expect.objectContaining({ width: 3072, height: 1920, framerate: 30 }) });
+  expect(decodingInfo).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(SCREEN_REQUEST_TIMEOUT_MS);
   expect(await result).toMatchObject({ code: "screen_request_timeout" });
 });

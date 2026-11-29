@@ -91,9 +91,8 @@ import { z } from "zod";
 import { AUDIO_RECORDING_CAPABILITY, CAPABILITIES, REQUEST_LOCALES_CAPABILITY, MAX_FRAME_BYTES, MAX_FILE_BYTES, uploadLimitsSchema, clientFrameSchema, conversationSchema, eventSchema, type ClientFrame, type Conversation, type Json } from "../../src/client-protocol/index.js";
 import { CONVERSATION_SYNC_CAPABILITY, SNAPSHOT_ACTIVITY_CAPABILITY, SYNC_LINEAGE_CAPABILITY, snapshotFrameSchema } from "../../src/client-protocol/snapshot.js";
 import { cache as legacyCache, type ClientCache, type OutboxEntry, type Identity, type Route, type PendingPairing, type PendingPinChange } from "./storage.js";
-import { screenRtcHdSupported } from "../../src/client-protocol/screen-rtc-browser.js";
 import { screenQualityProfile } from "../../src/client-protocol/screen-quality.js";
-import { SCREEN_RTC_HD_MAX_FPS, screenRtcOfferText } from "../../src/client-protocol/screen-rtc.js";
+import { screenRtcOfferText } from "../../src/client-protocol/screen-rtc.js";
 import { screenViewerRtcAvailable } from "./mobile-screen-viewer-transport.js";
 import { canReceiveScreenRtc, type ScreenRtcSignaling } from "./screen-rtc-receiver.js";
 import { randomNonce, signChallenge, signDeviceAction, verifyHub, verifyRevocation } from "./identity.js";
@@ -1785,14 +1784,10 @@ export class HubConnection {
     if (!route || !this.identity.hubPublicKey) throw new Error("screen_host_offline");
     const openStartMs = Date.now(), openMonoStart = performance.now();
     const rtc = canReceiveScreenRtc() && await screenViewerRtcAvailable();
-    const profile = screenQualityProfile(input.quality);
-    const long = profile.longEdge, short = Math.floor(profile.area / long);
-    const rtcHd = rtc && profile.h264Only && (await Promise.all([
-      screenRtcHdSupported("decoding", long, short, profile.bitrate, SCREEN_RTC_HD_MAX_FPS),
-      screenRtcHdSupported("decoding", short, long, profile.bitrate, SCREEN_RTC_HD_MAX_FPS),
-    ])).every(Boolean);
-    // Only query parameters announce new capabilities. Old Hosts ignore them
-    // and the strictly parsed request and response bodies have the same shape.
+    const rtcHd = rtc && screenQualityProfile(input.quality).h264Only;
+    // Announce support for the HD negotiation contract. The receiver probes
+    // the actual dimensions after the first TCP picture, and only if the
+    // Host enabled UDP for this session. Old Hosts ignore the query flag.
     const join = screenJoinSchema.parse(await this.screenRequest(
       `/api/screens/sessions?includeWindows=1${rtcHd ? "&screenRtcHd=1" : ""}${rtc ? "&screenRtc=1" : ""}`,
       { method: "POST", body: JSON.stringify(input) }));

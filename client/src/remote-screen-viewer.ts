@@ -7,7 +7,7 @@ import { electronScreenViewerTransport, type ScreenViewerChannel, type ScreenVie
 import { SCREEN_RTC_SEQUENCE_START, type ScreenRtcFrame } from "../../src/client-protocol/screen-rtc.js";
 import { ScreenRtcReceiver, type ScreenRtcSignaling, type RtcDraw, type RtcStats } from "./screen-rtc-receiver.js";
 
-export type ViewerState = { state: string; reason?: string; controlAllowed?: boolean; controlling: boolean; pending: boolean; fresh: boolean; width?: number; height?: number; metrics?: ScreenPerformanceSnapshot };
+export type ViewerState = { state: string; reason?: string; controlAllowed?: boolean; controlling: boolean; pending: boolean; fresh: boolean; width?: number; height?: number; metrics?: ScreenPerformanceSnapshot; rtcHdDecoderUnavailable?: boolean };
 /** Desktop input validity: this window is focused and visible and the canvas
  * holds focus, so clicking the chat input stops remote control at once. */
 export function screenCanvasFocused(canvas: HTMLCanvasElement) { return document.hasFocus() && document.activeElement === canvas && document.visibilityState === "visible"; }
@@ -131,9 +131,12 @@ export class RemoteScreenViewer {
   }
   private startRtc() {
     if (this.rtc || !this.join.rtc || !this.rtcSignaling || !this.visible || this.disposed || !this.stream) return;
-    this.rtc = new ScreenRtcReceiver(this.join, this.rtcSignaling, picture => this.drawRtc(picture),
+    const rtc = this.rtc = new ScreenRtcReceiver(this.join, this.rtcSignaling, picture => this.drawRtc(picture),
       stamp => this.ackRtc(stamp), stats => this.updateRtcStats(stats), () => this.fallbackRtc());
-    this.rtc.start(this.stream);
+    if (this.state.rtcHdDecoderUnavailable) this.update({ rtcHdDecoderUnavailable: false });
+    void rtc.start(this.stream).then(started => {
+      if (!started && this.rtc === rtc && this.visible && !this.disposed) this.update({ rtcHdDecoderUnavailable: true });
+    });
   }
   private drawRtc({ picture, width, height, route, stamp }: RtcDraw) {
     if (!this.visible || this.disposed) return;

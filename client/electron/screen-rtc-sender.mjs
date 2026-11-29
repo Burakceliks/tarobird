@@ -29,7 +29,7 @@ export class ScreenRtcSender {
   async open() {
     const { RTCPeerConnection, MediaStreamTrackGenerator, MediaStream, TransformStream } = this.env;
     const { mode, ice, sessionId, nonce, sdp } = this.command;
-    if (this.hd && !await screenRtcHdSupported('encoding', this.encode.width, this.encode.height, this.profile.bitrate, this.maxFps))
+    if (this.hd && !await screenRtcHdSupported('encoding', this.encode.width, this.encode.height, this.profile.bitrate, this.maxFps, this.abort.signal))
       throw new Error('screen_rtc_codec_unavailable');
     this.abort.signal.throwIfAborted();
     const peer = this.peer = new RTCPeerConnection({ ...screenRtcConfiguration(mode, ice), encodedInsertableStreams: true });
