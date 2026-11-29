@@ -70,9 +70,9 @@ export function RunPlanPanel({
   const allDone = completed === total && (!truncated || (knownCounts && total > items.length));
   const percent = Math.round((completed / total) * 100);
   const countLabel = truncated && !knownCounts ? `${completed}/${total}+` : `${completed}/${total}`;
-  const subtitle = !expanded
-    ? ((live ? inProgress?.content : undefined) ?? (allDone ? t("全部完成") : t("已完成 {0}/{1}", completed, total)))
-    : undefined;
+  const subtitle = !active && !allDone ? t("最后进度")
+    : !expanded ? ((live ? inProgress?.content : undefined) ?? (allDone ? t("全部完成") : t("已完成 {0}/{1}", completed, total)))
+      : undefined;
 
   return <section
     className={`run-plan-card${allDone ? " is-complete" : ""}${expanded ? " is-expanded" : " is-collapsed"}`}

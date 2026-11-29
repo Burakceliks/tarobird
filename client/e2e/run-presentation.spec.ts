@@ -311,9 +311,13 @@ for (const phone of [false, true]) test(`${engine} ${phone ? "phone" : "desktop"
   } finally { finish?.(); await observerContext.close(); await context.close(); await gateway?.disconnect(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-for (const width of [390, 1280]) test(`to-do plan panel keeps confirmed progress after settlement and history reload at ${width}px`, async ({ browser }, info) => {
+for (const { width, engine } of [
+  { width: 390, engine: "kimi" },
+  { width: 390, engine: "antigravity" },
+  { width: 1280, engine: "antigravity" },
+] as const) test(`${engine} to-do plan panel keeps confirmed progress after settlement and history reload at ${width}px`, async ({ browser }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "run-plan-ui-")), stateDir = path.join(root, "bot"); await mkdir(stateDir);
-  await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine: "antigravity", locale: "zh" }));
+  await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine, locale: "zh" }));
   const hub = await HubServer.start({ stateDir: path.join(root, "hub"), clientDir: path.resolve("dist") });
   const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390, colorScheme: "dark" });
   const page = await context.newPage(), errors: string[] = [];
@@ -322,9 +326,9 @@ for (const width of [390, 1280]) test(`to-do plan panel keeps confirmed progress
   let input: Parameters<CoreBridgeLike["handleAuthorizedMessage"]>[0] | undefined;
   try {
     const secret = randomBytes(32).toString("base64url");
-    await hub.store.db.run("INSERT INTO bots(id,name,secret_hash,engine) VALUES('alpha','清单助手',?,'antigravity')", [hashSecret(secret)]);
+    await hub.store.db.run("INSERT INTO bots(id,name,secret_hash,engine) VALUES('alpha','清单助手',?,?)", [hashSecret(secret), engine]);
     const chat = await hub.store.createConversation("owner", ["alpha"], "清单验收", "direct");
-    gateway = await attachGateway({ stateDir, url: hub.instanceUrl.replace("http", "ws") + "/instance", secret, botId: "alpha", engine: "antigravity", runtime: createCoreServiceRuntime(), bridge: {
+    gateway = await attachGateway({ stateDir, url: hub.instanceUrl.replace("http", "ws") + "/instance", secret, botId: "alpha", engine, runtime: createCoreServiceRuntime(), bridge: {
       handleAuthorizedMessage: async value => { input = value; await new Promise<void>(resolve => { finish = resolve; value.abortSignal?.addEventListener("abort", resolve, { once: true }); }); return { text: "任务完成。" }; },
     } });
     await pair(page, hub); await enterMobileChat(page, chat.title);
@@ -410,6 +414,11 @@ for (const width of [390, 1280]) test(`to-do plan panel keeps confirmed progress
     await expect(planCard.locator(".run-plan-item.is-in-progress, .spin")).toHaveCount(0);
     await expect(planCard.locator(".run-plan-item.is-completed")).toHaveCount(1);
     await expect(planCard.locator(".run-plan-count")).toHaveText("1/5");
+    const accessiblePlan = await planCard.ariaSnapshot();
+    expect(accessiblePlan).toContain("最后进度");
+    expect(accessiblePlan).toContain("已完成 1 项，共 5 项");
+    expect(accessiblePlan).toContain("完成未确认");
+    expect(accessiblePlan).not.toMatch(/执行中|进行中/);
     await expect(planCard.locator(".run-plan-item.is-pending")).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (width === 390) await planCard.screenshot({ path: info.outputPath("settled-plan.png"), animations: "disabled" });
@@ -421,27 +430,32 @@ for (const width of [390, 1280]) test(`to-do plan panel keeps confirmed progress
     await expect(planCard.locator(".run-plan-item.is-awaiting-confirmation")).toContainText("完成未确认");
     await expect(planCard.locator(".run-plan-count")).toHaveText("1/5");
 
-    const storedReply = async () => {
-      const { messages } = await hub.store.listMessages("owner", chat.id);
-      const reply = messages.find(message => message.blocks.some(block => block.type === "card" && nativeRun(block)))!;
-      const run = reply.blocks.flatMap(block => block.type === "card" ? [nativeRun(block)] : []).find(Boolean)!;
-      return { messageId: reply.id, runId: run.id, phase: run.phase, endedAt: run.endedAt };
-    };
-    const original = await storedReply();
-    // A confirmed Kimi continuation revises this stored checklist on the same reply.
-    await emit({
-      type: "plan_update",
-      continuation: true,
-      todos: ["读取配置", "核对示例记录并整理结果", "检查日期", "核对备注", "整理摘要"].map(content => ({ content, status: "completed" })),
-    });
-    await expect(page.locator(".native-run")).toHaveCount(1);
-    await expect(page.locator(".native-run-status")).toContainText("已完成");
-    await expect(page.locator(".native-run-prose")).toContainText("任务完成。");
-    await expect(planCard.locator(".run-plan-count")).toHaveText("5/5");
-    expect(await storedReply()).toEqual(original);
-    await page.reload(); await waitForClientOnline(page); await enterMobileChat(page, chat.title);
-    await expect(planCard.locator(".run-plan-count")).toHaveText("5/5");
-    await expect(planCard).toHaveClass(/is-complete/);
+    if (engine === "kimi") {
+      const storedReply = async () => {
+        const { messages } = await hub.store.listMessages("owner", chat.id);
+        const reply = messages.find(message => message.blocks.some(block => block.type === "card" && nativeRun(block)))!;
+        const run = reply.blocks.flatMap(block => block.type === "card" ? [nativeRun(block)] : []).find(Boolean)!;
+        return { messageId: reply.id, runId: run.id, phase: run.phase, endedAt: run.endedAt };
+      };
+      const original = await storedReply();
+      const titles = ["读取配置", "核对示例记录并整理结果", "检查日期", "核对备注", "整理摘要"];
+      for (const completed of [2, 3, 5]) {
+        await emit({
+          type: "plan_update",
+          continuation: true,
+          todos: titles.map((content, index) => ({ content, status: index < completed ? "completed" : index === completed ? "in_progress" : "pending" })),
+        });
+        await expect(planCard.locator(".run-plan-count")).toHaveText(`${completed}/5`);
+        await expect(planCard.locator(".run-plan-item.is-in-progress, .spin")).toHaveCount(0);
+        expect(await storedReply()).toEqual(original);
+      }
+      await expect(page.locator(".native-run")).toHaveCount(1);
+      await expect(page.locator(".native-run-status")).toContainText("已完成");
+      await expect(page.locator(".native-run-prose")).toContainText("任务完成。");
+      await page.reload(); await waitForClientOnline(page); await enterMobileChat(page, chat.title);
+      await expect(planCard.locator(".run-plan-count")).toHaveText("5/5");
+      await expect(planCard).toHaveClass(/is-complete/);
+    }
 
     // 6. System Dark Mode completed plan uses high-contrast light green (#86efac), not light-mode #15803d.
     const prevInput = input;

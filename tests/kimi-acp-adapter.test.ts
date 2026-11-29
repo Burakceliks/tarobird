@@ -3727,13 +3727,14 @@ describe("KimiAcpAdapter", () => {
       `<notification id="task:${taskId}:completed" type="task.completed" source_kind="background_task" source_id="${taskId}">done</notification>`
     );
 
-    it.each(["owned continuation", "empty store", "no store write", "malformed store", "child write", "unowned task", "new user turn", "unterminated review"])(
+    it.each(["owned continuation", "terminal catch-up", "empty store", "no store write", "malformed store", "child write", "unowned task", "new user turn", "same prompt different task", "unterminated review"])(
       "updates a finished Kimi plan only from the exact main-agent continuation (%s)",
       async (scenario) => {
         const root = await mkdtemp(path.join(os.tmpdir(), "kimi-continuation-plan-"));
         const harness = createHarness(), probe = nativeRunProbe();
         const adapter = new KimiAcpAdapter("kimi", {
           ...adapterOptions(harness), engineHomePath: root, hookRelayEnabled: true, hookTerminalGraceMs: 0,
+          backgroundContinuationGraceMs: scenario === "owned continuation" ? 25 : 1_000,
         });
         try {
           const turn = adapter.sendUserMessage("telegram-kimi-plan", { text: "Check sample records", files: [], onEngineEvent: probe.onEngineEvent });
@@ -3756,15 +3757,57 @@ describe("KimiAcpAdapter", () => {
 
           const start = (turnId: number, taskId?: string) => taskId === undefined
             ? { type: "turn.prompt", turnId, origin: { kind: "user" } }
-            : { type: "turn.prompt", turnId, origin: { kind: "task", taskId } };
+            : { type: "turn.prompt", turnId, origin: { kind: "task", taskId }, trigger: "notify" };
           const stop = (turnId: number) => ({ type: "turn.ended", turnId, reason: "completed" });
           const task = (taskId: string) => ({ type: "task.started", info: { taskId, kind: "process", detached: true } });
-          const todos = todo.map(title => ({ title, status: "done" }));
-          const records = [
+          const store = (done: number) => ({
+            type: "tools.update_store", key: "todo",
+            value: todo.map((title, index) => ({ title, status: index < done ? "done" : index === done ? "in_progress" : "pending" })),
+          });
+          const todos = store(5).value;
+          const write = (records: Array<Record<string, unknown>>) => writeKimiWire(root,
+            records.map((record, index) => ({ agentId: "main", time: index + 1, ...record })));
+          const original = [
             start(41), task("bash-first"), stop(41),
-            start(42, "bash-first"), ...(scenario === "unowned task" ? [] : [task("bash-next")]), stop(42),
-            ...(scenario === "new user turn" ? [start(43), stop(43)] : []),
-            start(44, "bash-next"),
+            start(42, "bash-first"), ...(scenario === "unowned task" ? [] : [task("bash-next")]), store(2), stop(42),
+          ];
+          const newInput = scenario === "new user turn" || scenario === "same prompt different task";
+          const prefix = [...original, ...(newInput ? [start(43), task("bash-different"), stop(43)] : [])];
+          const review = start(44, "bash-next");
+          const observe = (taskId: string, turnId: string) => post({ hook_event_name: "TurnStarted", turn_id: turnId, origin_kind: "task", prompt: taskNotification(taskId) });
+          const finish = (turnId: string) => post({ hook_event_name: "Stop", turn_id: turnId, stop_hook_active: false });
+          const counts = () => probe.events.flatMap(event => event.type === "plan_update" && event.continuation
+            ? [event.todos.filter(item => item.status === "completed").length] : []);
+          const recent = nativeRunProbe();
+          if (scenario === "same prompt different task") {
+            const next = adapter.sendUserMessage(server.sessionId, {
+              text: "Check sample records", files: [], onEngineEvent: recent.onEngineEvent,
+            });
+            await waitFor(() => server.prompts.length === 2);
+            await post({ hook_event_name: "TurnStarted", turn_id: "43", origin_kind: "user", prompt: promptText(server, 1) });
+            await post({ hook_event_name: "TaskStarted", task_id: "bash-different", kind: "process", detached: true });
+            server.sendUpdate({
+              sessionUpdate: "plan",
+              entries: todo.map((content, i) => ({ content, priority: "medium", status: i === 0 ? "completed" : "pending" })),
+            });
+            server.sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Another set of checks has started." } });
+            server.respondPrompt();
+            await next;
+            summarizeRun(recent.record, "done");
+          }
+
+          if (scenario === "owned continuation") {
+            await write(original);
+            await observe("bash-first", "42");
+            await finish("42");
+            await waitFor(() => counts().includes(2));
+            await write([...prefix, review, store(3)]);
+            await observe("bash-next", "44");
+            await expect.poll(counts).toEqual([2, 3]);
+          }
+          const records = [
+            ...prefix, review,
+            ...(scenario === "owned continuation" || scenario === "terminal catch-up" ? [store(3)] : []),
             { type: "context.append_loop_event", event: { type: "tool.call", turnId: "44", name: "TodoList", args: { todos } } },
             ...(scenario === "no store write" ? [] : [{
               type: "tools.update_store", key: "todo",
@@ -3773,16 +3816,28 @@ describe("KimiAcpAdapter", () => {
             }]),
             ...(scenario === "unterminated review" ? [] : [stop(44)]),
           ];
-          await writeKimiWire(root, records.map((record, index) => ({ agentId: "main", time: index + 1, ...record })));
+          await write(records);
 
-          await post({ hook_event_name: "TurnStarted", turn_id: "44", origin_kind: "task", prompt: taskNotification("bash-next") });
-          await post({ hook_event_name: "Stop", turn_id: "44", stop_hook_active: false });
-          await waitFor(() => probe.events.some(event => event.type === "task_notification" && event.taskId === "bash-next"));
+          if (scenario !== "owned continuation") await observe("bash-next", "44");
+          await finish("44");
+          await waitFor(() => [...probe.events, ...recent.events].some(event => event.type === "task_notification" && event.taskId === "bash-next"));
+          if (scenario === "owned continuation") await expect.poll(counts).toEqual([2, 3, 5]);
+          if (scenario === "terminal catch-up") await expect.poll(counts).toEqual([3, 5]);
+          if (scenario === "empty store") await expect.poll(counts).toEqual([0]);
+          if (scenario === "same prompt different task") {
+            await write([...records, start(45, "bash-different"), store(2), stop(45)]);
+            await observe("bash-different", "45");
+            await finish("45");
+            await expect.poll(() => recent.events.flatMap(event => event.type === "plan_update" && event.continuation
+              ? [event.todos.filter(item => item.status === "completed").length] : [])).toEqual([2]);
+            expect(counts()).toEqual([]);
+          }
           const updated = summarizeRun(probe.record, "done");
           expect(updated).toMatchObject({ id: settled.id, phase: "done", endedAt: settled.endedAt });
           const items = publicPlanPreview(probe.record.entries, updated)?.items;
           if (scenario === "empty store") expect(items).toBeUndefined();
-          else expect(items?.filter(item => item.status === "completed")).toHaveLength(scenario === "owned continuation" ? 5 : 1);
+          else expect(items?.filter(item => item.status === "completed"))
+            .toHaveLength(scenario === "owned continuation" || scenario === "terminal catch-up" ? 5 : 1);
         } finally { await adapter.destroy(); await rm(root, { recursive: true, force: true }); }
       },
     );
