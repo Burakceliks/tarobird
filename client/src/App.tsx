@@ -688,7 +688,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   // Desktop (owner, 2026-11-29): an open remote screen belongs to this Host, not to one conversation. It is the
   // right column of every conversation here until it is closed. A panel chosen in a conversation (a side
   // conversation included) shows instead, and closing that panel shows the screen again.
-  const screenFollowsHost = screenOpened && !pane && !phone && !!current && rightMode === "side" && !sideVisible;
+  const screenFollowsHost = screenOpened && !pane && !phone && !isMobileScreenApp() && !!current && rightMode === "side" && !sideVisible;
   const screenVisible = screenOpened && (rightMode === "screen" || screenFollowsHost) && visible && (!phone || isMobileScreenApp()) && (!pane || !isMobileScreenApp() && pane.expanded) && !details && searchResults === undefined && !settings;
   const workspaceRailTrigger = useRef<HTMLButtonElement>(null);
   const workspaceTakesFocus = useRef(false);

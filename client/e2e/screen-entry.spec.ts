@@ -136,3 +136,29 @@ test("phone and non-Electron headers do not offer an unsupported viewer",async({
  await page.getByRole("listitem").filter({hasText:"主机 A 的工作对话"}).getByRole("button").click();
  await expect(page.getByRole("textbox",{name:"消息",exact:true})).toBeVisible();await expect(entry(page)).toHaveCount(0);
 });
+
+test("a wide iOS workspace keeps the screen viewer with the conversation that opened it", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      webkit: { messageHandlers: { bridge: {} } },
+      Capacitor: {
+        PluginHeaders: [{ name: "App", methods: [{ name: "getState", rtype: "promise" }, { name: "addListener", rtype: "callback" }, { name: "removeListener", rtype: "promise" }] }],
+        nativePromise: async (_plugin: string, method: string) => method === "getState" ? { isActive: true } : {},
+        nativeCallback: () => "app-listener",
+      },
+    });
+  });
+  await page.goto(server.resolvedUrls!.local[0] + "e2e/fixtures/screen-entry.html?web&two");
+  await page.getByRole("button", { name: "更多聊天操作", exact: true }).click();
+  await page.getByRole("button", { name: "查看屏幕", exact: true }).click();
+  const viewer = page.locator(".remote-screen-panel.screen-mobile");
+  await expect(viewer).toBeVisible();
+
+  const second = "主机 A 的第二个对话";
+  const row = page.locator(".conversation-row").filter({ has: page.getByText(second, { exact: true }) }).first();
+  // The mobile viewer overlays the navigation. Select the row with a hardware keyboard.
+  await row.press("Enter");
+  await expect(page.getByRole("heading", { name: second, exact: true, level: 1 })).toBeVisible();
+  await expect(viewer).toBeHidden();
+});
