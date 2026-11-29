@@ -36,7 +36,7 @@ export class ScreenRtcReceiver {
   constructor(private readonly join: ScreenJoin, private readonly signaler: ScreenRtcSignaling,
     private readonly onDraw: (value: RtcDraw) => void, private readonly onReceipt: (stamp: ScreenRtcFrame) => void,
     private readonly onStats: (value: RtcStats) => void, private readonly onFallback: () => void,
-    private readonly onFailure: (stage: RtcFailure) => void) {}
+    private readonly onFailure: (stage: RtcFailure) => void = () => {}) {}
 
   start(): void {
     if (this.started || this.life.signal.aborted) return;
@@ -62,8 +62,8 @@ export class ScreenRtcReceiver {
   }
 
   private async run() {
-    const { id: sessionId, generation } = this.join.session;
     let lastFailure: RtcFailure = "signaling";
+    const { id: sessionId, generation } = this.join.session;
     for (const mode of screenRtcModeSchema.options) {
       if (this.life.signal.aborted) break;
       let nonce: string | undefined;
