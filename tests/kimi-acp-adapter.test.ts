@@ -2,7 +2,9 @@ import { setTimeout as realDelay } from "node:timers/promises";
 import { nativeRunProbe } from "./helpers/native-run.js";
 import { runEntryTitle, runDiff, runPlan } from "../client/src/run-presentation.js";
 import { summarizeRun } from "../src/core/run-record.js";
+import { publicPlanPreview } from "../src/client-protocol/run-plan.js";
 import { renderCoreUserFacingError } from "../src/core/errors.js";
+import { classifyCoreTurnTermination } from "../src/core/message-handler.js";
 import { backgroundTaskBody } from "../src/core/background-task-notice.js";
 import { classifyFailure } from "../src/runtime/error-classification.js";
 import { EventEmitter } from "node:events";
@@ -1073,6 +1075,60 @@ describe("KimiAcpAdapter", () => {
       server.sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" } });
       server.respondPrompt(); await turn;
       expect(summarizeRun(probe.record, "done")).toMatchObject({ count: 4, completed: 3, failed: 1 });
+    } finally { await adapter.destroy(); }
+  });
+
+  it.each([
+    { scenario: "a final native snapshot", final: "complete", stopReason: "end_turn", phase: "done", expected: ["completed", "completed", "completed", "completed", "completed"] },
+    { scenario: "no final snapshot", final: "absent", stopReason: "end_turn", phase: "done", expected: ["completed", "in_progress", "pending", "pending", "pending"] },
+    { scenario: "a failed final write", final: "failed", stopReason: "end_turn", phase: "done", expected: ["completed", "in_progress", "pending", "pending", "pending"] },
+    { scenario: "an empty replacement", final: "empty", stopReason: "end_turn", phase: "done", expected: undefined },
+    { scenario: "native cancellation after a partial update", final: "partial", stopReason: "cancelled", phase: "stopped", expected: ["completed", "completed", "in_progress", "pending", "pending"] },
+    { scenario: "an engine limit after a partial update", final: "partial", stopReason: "max_turn_requests", phase: "error", expected: ["completed", "completed", "in_progress", "pending", "pending"] },
+  ])("persists only confirmed Kimi todo snapshots with $scenario", async ({ final, stopReason, phase, expected }) => {
+    const harness = createHarness(), probe = nativeRunProbe();
+    const adapter = new KimiAcpAdapter("kimi", adapterOptions(harness));
+    try {
+      const turn = adapter.sendUserMessage("telegram-54", { text: "Check a sample document", files: [], onEngineEvent: probe.onEngineEvent });
+      await waitFor(() => harness.children[0]?.server.prompts.length === 1);
+      const server = harness.children[0].server;
+      const titles = ["Read sample", "Check totals", "Check dates", "Review notes", "Summarize"];
+      const report = (callId: string, statuses: string[], failed = false) => {
+        const todos = statuses.map((status, i) => ({ title: titles[i], status }));
+        server.sendUpdate({ sessionUpdate: "tool_call", toolCallId: callId, title: "TodoList", status: "pending" });
+        server.sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: callId, status: "in_progress", rawInput: { todos } });
+        if (!failed) server.sendUpdate({
+          sessionUpdate: "plan",
+          entries: todos.map(({ title, status }) => ({ content: title, priority: "medium", status: status === "done" ? "completed" : status })),
+        });
+        const output = failed ? "Could not update todo list." : ["Todo list updated.", "Current todo list:", ...todos.map(({ title, status }) => `  [${status}] ${title}`)].join("\n");
+        server.sendUpdate({
+          sessionUpdate: "tool_call_update", toolCallId: callId, status: failed ? "failed" : "completed",
+          content: [{ type: "content", content: { type: "text", text: output } }],
+        });
+      };
+      report("first", ["in_progress", "pending", "pending", "pending", "pending"]);
+      report("second", ["done", "in_progress", "pending", "pending", "pending"]);
+      server.sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Here are the findings." } });
+      // Final updates and the native prompt receipt can arrive back-to-back.
+      if (final === "complete" || final === "failed") report("last", titles.map(() => "done"), final === "failed");
+      if (final === "empty") report("last", []);
+      if (final === "partial") report("last", ["done", "done", "in_progress", "pending", "pending"]);
+      server.respondPrompt({ stopReason });
+      let status = "done";
+      if (stopReason === "end_turn") {
+        await expect(turn).resolves.toMatchObject({ text: "Here are the findings." });
+      } else {
+        await expect(turn).rejects.toThrow(stopReason === "cancelled" ? /cancelled/ : /max_turn_requests/);
+        const error = await turn.catch((err: unknown) => err);
+        status = classifyCoreTurnTermination(error, undefined).kind;
+      }
+      const summary = summarizeRun(probe.record, status);
+      expect(summary.phase).toBe(phase);
+      expect(publicPlanPreview(probe.record.entries, summary)?.items.map(item => item.status)).toEqual(expected);
+      expect(probe.record.entries.filter(entry => entry.kind === "plan").map(entry => entry.name))
+        .toEqual(Array(final === "absent" || final === "failed" ? 2 : 3).fill("native-todo"));
+      if (final === "failed") expect(probe.record.entries.find(entry => entry.callId === "last")).toMatchObject({ status: "error" });
     } finally { await adapter.destroy(); }
   });
 

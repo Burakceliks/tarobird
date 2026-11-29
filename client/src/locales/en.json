@@ -6698,6 +6698,8 @@
   "复制上方一次性链接并在这台电脑的浏览器中打开（仅限本机访问，无法用手机扫码），再在已配对设备核对 8 位配对码确认。浏览器会出现在设备列表中，可随时吊销。": "Copy the one-time link above and open it in a browser on this computer (loopback works on this computer only and cannot be scanned from a phone), then approve the 8-digit code on a paired device. The browser appears in your device list and can be revoked at any time.",
   "任务清单": "To-do list",
   "全部完成": "All done",
+  "完成未确认": "Completion unconfirmed",
+  "记录为进行中": "Recorded as in progress",
   "已完成 {0}/{1}": "{0}/{1} done",
   "已完成 {0} 项，共 {1} 项": "{0} of {1} completed",
   "默认工作区": "Default workspace",

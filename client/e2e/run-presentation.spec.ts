@@ -311,11 +311,11 @@ for (const phone of [false, true]) test(`${engine} ${phone ? "phone" : "desktop"
   } finally { finish?.(); await observerContext.close(); await context.close(); await gateway?.disconnect(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("to-do plan panel handles reconnect collapse, settled badges, a11y, truncation, focus ring, and system dark mode", async ({ browser }) => {
+for (const width of [390, 1280]) test(`to-do plan panel keeps confirmed progress after settlement and history reload at ${width}px`, async ({ browser }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "run-plan-ui-")), stateDir = path.join(root, "bot"); await mkdir(stateDir);
   await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine: "antigravity", locale: "zh" }));
   const hub = await HubServer.start({ stateDir: path.join(root, "hub"), clientDir: path.resolve("dist") });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "dark" });
+  const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390, colorScheme: "dark" });
   const page = await context.newPage(), errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   let gateway: GatewayChannel | undefined, finish: (() => void) | undefined;
@@ -394,31 +394,50 @@ test("to-do plan panel handles reconnect collapse, settled badges, a11y, truncat
       toolInput: {
         todos: [
           { content: "读取配置", status: "completed" },
-          { content: "收尾检查", status: "in_progress" },
+          { content: "核对示例记录并整理结果", status: "in_progress" },
+          { content: "检查日期", status: "pending" },
+          { content: "核对备注", status: "pending" },
+          { content: "整理摘要", status: "pending" },
         ],
       },
     });
-    await expect(planCard.locator(".run-plan-count")).toHaveText("1/2");
+    await expect(planCard.locator(".run-plan-count")).toHaveText("1/5");
     finish!();
     await expect(page.locator(".native-run-status")).toContainText("已完成");
     await header.click();
     await expect(header).toHaveAttribute("aria-expanded", "true");
-    await expect(planCard.locator(".run-plan-badge")).toHaveCount(0);
-    await expect(planCard.locator(".run-plan-item.is-in-progress .run-plan-sr-only")).toHaveText("执行中");
+    await expect(planCard.locator(".run-plan-item.is-awaiting-confirmation")).toContainText("完成未确认");
+    await expect(planCard.locator(".run-plan-item.is-in-progress, .spin")).toHaveCount(0);
+    await expect(planCard.locator(".run-plan-item.is-completed")).toHaveCount(1);
+    await expect(planCard.locator(".run-plan-count")).toHaveText("1/5");
+    await expect(planCard.locator(".run-plan-item.is-pending")).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (width === 390) await planCard.screenshot({ path: info.outputPath("settled-plan.png"), animations: "disabled" });
+
+    // Reload the already-persisted legacy TodoWrite preview from conversation history.
+    await page.reload(); await waitForClientOnline(page); await enterMobileChat(page, chat.title);
+    await expect(header).toHaveAttribute("aria-expanded", "false");
+    await header.click();
+    await expect(planCard.locator(".run-plan-item.is-awaiting-confirmation")).toContainText("完成未确认");
+    await expect(planCard.locator(".run-plan-count")).toHaveText("1/5");
 
     // 6. System Dark Mode completed plan uses high-contrast light green (#86efac), not light-mode #15803d.
     const prevInput = input;
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("完成全部步骤");
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
     await expect.poll(() => input !== prevInput).toBe(true);
-    await emit({
-      type: "tool_use",
-      toolName: "TodoWrite",
-      toolUseId: "plan_done",
-      toolInput: { todos: [{ content: "全部完成项", status: "completed" }] },
-    });
+    const todos = ["读入示例", "核对数据", "检查日期", "核对备注", "整理摘要"];
+    await emit({ type: "plan_update", todos: todos.map((content, i) => ({ content, status: i === 0 ? "completed" : i === 1 ? "in_progress" : "pending" })) });
     const doneCard = page.locator(".run-plan-card").last();
+    await expect(doneCard.locator(".run-plan-count")).toHaveText("1/5");
+    await emit({ type: "assistant_text", text: "已整理核对结果。" });
+    await emit({ type: "plan_update", todos: todos.map(content => ({ content, status: "completed" })) });
+    finish!();
+    await expect(page.locator(".native-run-status").last()).toContainText("已完成");
     await expect(doneCard).toHaveClass(/is-complete/);
+    await expect(doneCard.locator(".run-plan-count")).toHaveText("5/5");
+    await doneCard.locator(".run-plan-header").click();
+    await expect(doneCard.locator(".run-plan-item.is-completed")).toHaveCount(5);
     await page.evaluate(() => { document.documentElement.dataset.theme = "system"; });
     const colors = await doneCard.evaluate((card) => {
       const count = card.querySelector(".run-plan-count")!;
@@ -427,8 +446,9 @@ test("to-do plan panel handles reconnect collapse, settled badges, a11y, truncat
     });
     expect(colors.countColor).toBe("rgb(134, 239, 172)");
     expect(colors.markerColor).toBe("rgb(134, 239, 172)");
-    finish!();
-    await expect(page.locator(".native-run-status").last()).toContainText("已完成");
+    await page.reload(); await waitForClientOnline(page); await enterMobileChat(page, chat.title);
+    await expect(doneCard.locator(".run-plan-count")).toHaveText("5/5");
+    await expect(doneCard).toHaveClass(/is-complete/);
     expect(errors).toEqual([]);
   } finally { finish?.(); await context.close(); await gateway?.disconnect(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });

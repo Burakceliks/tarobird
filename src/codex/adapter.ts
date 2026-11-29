@@ -35,6 +35,11 @@ export class EngineHistoryBusyError extends Error {
   constructor() { super("Native conversation history operation is still in progress"); this.name = "EngineHistoryBusyError"; }
 }
 
+/** The engine's terminal response confirmed cancellation of the turn. */
+export class EngineTurnCancelledError extends Error {
+  constructor(message: string) { super(message); this.name = "EngineTurnCancelledError"; }
+}
+
 /** A stop request was sent, but the engine did not confirm that work stopped. */
 export class EngineCancellationUnconfirmedError extends Error {
   constructor(options?: ErrorOptions, readonly reason?: "goal-active" | "merged" | "runtime-deadline" | "tool-recovery") {

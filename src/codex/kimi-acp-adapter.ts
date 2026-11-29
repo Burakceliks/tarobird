@@ -1,3 +1,4 @@
+import { EngineTurnCancelledError } from "./adapter.js";
 import { wholeFilePatch } from "../core/recorded-diff.js";
 import { KimiHistoryError, KimiHistoryReplay, kimiHistoryRejection } from "./kimi-history.js";
 import { isLogicalSessionId as isHostLogicalSessionId } from "../runtime/logical-session.js";
@@ -3647,12 +3648,8 @@ export class KimiAcpAdapter implements CodexAdapter {
         pending.failurePromise,
       ]);
       pending.promptReturned = true;
-      if (result.stopReason === "cancelled") {
-        throw pending.stopError ?? new Error("Kimi ACP turn was cancelled");
-      }
-      if (result.stopReason !== "end_turn") {
-        throw new Error(`Kimi ACP stopped the turn with reason ${result.stopReason}`);
-      }
+      // ACP can deliver a confirmed plan immediately before any terminal
+      // response. Drain accepted updates before retiring this turn.
       await Promise.race([
         this.drainKimiSessionUpdates(worker),
         pending.failurePromise,
@@ -3667,6 +3664,12 @@ export class KimiAcpAdapter implements CodexAdapter {
         pending.failurePromise,
         pending.interruptionPromise,
       ]);
+      if (result.stopReason === "cancelled") {
+        throw pending.stopError ?? new EngineTurnCancelledError("Kimi ACP turn was cancelled");
+      }
+      if (result.stopReason !== "end_turn") {
+        throw new Error(`Kimi ACP stopped the turn with reason ${result.stopReason}`);
+      }
       let text = pending.assistantText.trim();
       if (!text && !pending.engineActivity && (pending.kimiTurnId === undefined || pending.queuedPromptId !== undefined)) {
         // No update and no started turn: Kimi either queued this prompt behind
@@ -3911,8 +3914,12 @@ export class KimiAcpAdapter implements CodexAdapter {
     }
 
     if (update.sessionUpdate === "plan") {
+      // Kimi publishes the committed checklist separately from the TodoList
+      // call. Its arguments, tool receipt and turn end never imply item completion.
       if (pending) this.queueEngineEvent(pending, {
-        type: "tool_use", toolName: "TodoWrite", toolInput: { todos: update.entries }, sessionId,
+        type: "plan_update",
+        todos: update.entries.map(({ content, status }) => ({ content, status })),
+        sessionId,
       });
       return;
     }
@@ -6200,6 +6207,7 @@ export class KimiAcpAdapter implements CodexAdapter {
   }
 
   private withDiagnostics(worker: KimiWorker, error: Error): Error {
+    if (error instanceof EngineTurnCancelledError) return error;
     const normalized = normalizeKimiAcpError(error);
     const stderr = worker.stderrTail.trim();
     if (!stderr || normalized.message.includes(stderr)) {

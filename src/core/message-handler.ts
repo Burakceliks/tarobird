@@ -17,7 +17,7 @@ import path from "node:path";
 import type { EngineStreamEvent } from "../codex/adapter.js";
 import { renderCodexWebCitations } from "../runtime/codex-web-citations.js";
 import type { ClaudeNativeGoalReceipt, ClaudeNativeGoalUpdate } from "../codex/claude-native-goal.js";
-import { EngineCancellationUnconfirmedError, EngineSteeringRejectedError, EngineStopTooLateError, EngineNativeInputUnsentError, failedTurnUsage } from "../codex/adapter.js";
+import { EngineCancellationUnconfirmedError, EngineSteeringRejectedError, EngineStopTooLateError, EngineTurnCancelledError, EngineNativeInputUnsentError, failedTurnUsage } from "../codex/adapter.js";
 import { checkBudgetAvailability, recordBridgeTurnUsage, recordFailedTurnUsage } from "../runtime/bridge-turn.js";
 import type { ChatQueueWaitEvent } from "../runtime/chat-queue.js";
 import type { BridgeTurnLockWaitEvent } from "../runtime/turn-lock.js";
@@ -253,6 +253,7 @@ type CoreTurnTermination =
 // the failure reaction.
 export function classifyCoreTurnTermination(error: unknown, signal: AbortSignal | undefined): CoreTurnTermination {
   if (error instanceof EngineCancellationUnconfirmedError || error instanceof EngineStopTooLateError) return { kind: "error" };
+  if (error instanceof EngineTurnCancelledError) return { kind: "interrupted" };
   const text = (error instanceof Error ? error.message : String(error ?? "")).toLowerCase();
   const idleMatch = text.match(/inactive after (\d+)\s*minute/);
   if (idleMatch) {
