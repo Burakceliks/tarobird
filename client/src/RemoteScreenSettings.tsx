@@ -193,6 +193,10 @@ export function RemoteScreenSettings({ connection, local, open, openBlocked, bus
                     : t("当前没有收到 UDP 画面，查看器使用 TCP。通过 VPS 中继观看时，请检查云安全组是否放行原隧道端口的 UDP，并运行中继自检。")}
         </p>
         {udpDetail && <p className="screen-udp-detail">{udpDetail}</p>}
+        {udpBoostEnabled && status.udpStatus?.relaySelection === "ambiguous" && <p className="screen-udp-detail">{t("有多个合格的 UDP 中继，当前继续使用 TCP。请由主机管理员指定一个备用中继。")}</p>}
+        {udpBoostEnabled && status.udpStatus?.relaySelection === "explicit_unavailable" && <p className="screen-udp-detail">{t("指定的 UDP 备用中继当前不可用。请由主机管理员检查该中继，当前继续使用 TCP。")}</p>}
+        {udpBoostEnabled && status.udpStatus?.relaySelection === "auto" && <p className="screen-udp-detail">{t("已自动选择同一主机的备用 UDP 中继。")}</p>}
+        {udpBoostEnabled && status.udpStatus?.relaySelection === "explicit" && <p className="screen-udp-detail">{t("正在使用管理员指定的备用 UDP 中继。")}</p>}
       </div>
       {localMac && <div className="screen-system-permissions">
         <h4>{t("本机系统权限")}</h4>

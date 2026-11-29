@@ -40,28 +40,35 @@ Configure one pilot Host with the relay's fingerprint allowlist.
 When the external TCP port is mapped to a different relay port, TCP forwarding
 continues and the mismatched UDP endpoint is ignored.
 
-If two named Host `relays` reach the same VPS destination and the same local
-Hub TLS listener, the TCP-only entry can explicitly name the UDP-enabled entry
-with `screenUdpFallbackRelayId`. For example, set this field to
-`"udp-relay"` on the TCP-only entry when the existing UDP-enabled entry has
-`"id": "udp-relay"`. Use the field only after updating the Host to a version
-that supports it. No viewer route or access grant needs to change.
+An online authenticated TCP ingress without UDP may use one ready alternate.
+The Host requires the same configured VPS address, local Hub TLS listener,
+relay CA and Host client certificate. Each tunnel verifies its own server name.
+Only an online tunnel that received an eligible UDP endpoint on its own mTLS
+connection is a candidate. The VPS will announce it only to a Host allowed by
+its screen UDP policy.
 
-The Host accepts the mapping only when the entries use the same configured
-destination address, local listener, relay CA and Host client certificate.
-Each tunnel still verifies its own server name. The alternate must already be
-online and advertise an eligible UDP endpoint. It supplies its own short-lived
-media lease, while the existing TCP connection and signaling keep using the
-entry the viewer chose. The original route takes precedence when it advertises
-UDP. A mismatched mapping logs `screen_udp_fallback_unverified` and leaves
-TCP available.
+The ingress takes precedence when it advertises UDP. A lease refusal or
+outage on a known UDP ingress stays on TCP. A TCP-only ingress uses its
+unique eligible alternate automatically. With several eligible alternates it
+stays on TCP and Host settings show the ambiguity. The Host administrator
+can set `screenUdpFallbackRelayId` on that ingress to an existing alternate
+entry's ID. An unavailable or mismatched explicit selection stays on TCP
+without automatic substitution.
 
-A viewer that advertises the relay preference extension may try relay first
-when the authenticated ingress has this explicit, ready media alternate.
-The initial TCP picture still starts immediately. If the relay attempt fails,
-the viewer retires it before trying the usual direct options. The actual media
-socket's origin still governs later signaling and lease allocation. Older
-viewers and other routes keep their existing attempt order.
+The viewer retains its HTTPS address and pairing. TCP and signaling stay on
+the original route. A supporting viewer can try the nominated relay first
+after the TCP picture appears. The actual media socket's authenticated
+origin governs lease allocation. The lease and first confirmed-relay-picture
+audit records include the selected relay ID and selection mode. Host settings
+show the mode or failure reason without addresses or credentials, and older
+viewers can continue using the original session and status shapes.
+
+Standard VPS deployment keeps one HTTPS entry for each Host. For an in-place
+upgrade, reuse its deployment file and existing certificates. Apply without
+transport flags uses the choice in the file or reads the installed preference;
+a fresh interactive install asks once. The server administrator handles UDP
+on the shared tunnel port. Viewer setup only needs the existing HTTPS entry.
+A dry run uses the local file and does not contact the VPS.
 
 This ordering draws on [RustDesk's path-aware connect and relay retry](https://github.com/rustdesk/rustdesk/blob/1210eb292c7b91b2435b7f53b5e4ae57a3805cca/src/client.rs#L1399).
 Its rendezvous and simultaneous candidate sessions do not fit the Host's

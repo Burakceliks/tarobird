@@ -2306,6 +2306,7 @@ export class HubServer {
       const screenViewer = {
         windows: url.searchParams.get("includeWindows") === "1",
         udpStatus: url.searchParams.get("includeUdpStatus") === "1",
+        udpRelaySelection: url.searchParams.get("includeScreenUdpRoute") === "1",
         rtc: url.searchParams.get("screenRtc") === "1",
         rtcRelayFirst: url.searchParams.get("screenRtcRelayFirst") === "1",
         relayId: /^relay:([^:]+):/.exec(source)?.[1],

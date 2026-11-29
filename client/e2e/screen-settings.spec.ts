@@ -366,3 +366,20 @@ test("UDP boost settings accurately render disabled, connected, and all fallback
  await page.evaluate(()=>{const f=(window as any).screenSettingsFixture;f.state.status.udpStatus={enabled:true,state:"fallback_tcp",route:"tcp_tailscale",reasonCode:"udp_transport_unavailable"};window.dispatchEvent(new Event("focus"));});
  await expect(card).toContainText("当前没有收到 UDP 画面");
 });
+
+test("the UDP settings show owner actions for ambiguous and unavailable explicit relays", async ({ page }) => {
+  await page.goto(url("?configured"));
+  for (const [relaySelection, expected] of [
+    ["ambiguous", "请由主机管理员指定一个备用中继"],
+    ["explicit_unavailable", "请由主机管理员检查该中继"],
+    ["auto", "已自动选择同一主机的备用 UDP 中继"],
+  ]) {
+    await page.evaluate(selection => {
+      const state = (window as any).screenSettingsFixture.state.status;
+      state.policy.udpBoost = true;
+      state.udpStatus = { enabled: true, state: selection === "auto" ? "connected" : "fallback_tcp", route: "tcp_vps_relay", relaySelection: selection };
+      window.dispatchEvent(new Event("focus"));
+    }, relaySelection);
+    await expect(page.locator(".screen-udp-boost")).toContainText(expected);
+  }
+});

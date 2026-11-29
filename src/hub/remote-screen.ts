@@ -9,7 +9,7 @@ import { deviceProof, hashSecret, parsePublicKey, type AuthSession, type HubAuth
 import { HubError, type HubStore } from "./store.js";
 import type { ScreenFrameHeader } from "../client-protocol/screen-wire.js";
 import { screenQualityProfile, type ScreenQuality } from "../client-protocol/screen-quality.js";
-import type { ScreenTcpRouteKind } from "../client-protocol/screen-metrics.js";
+import type { ScreenTcpRouteKind, ScreenUdpRelayFailure } from "../client-protocol/screen-metrics.js";
 
 import { screenRtcAnswerText, screenRtcDirection, screenRtcHasRoute, screenRtcOfferText, screenRtcRequestSchema, SCREEN_RTC_FEATURE, SCREEN_RTC_SEQUENCE_START,
   type ScreenRtcAnswer, type ScreenRtcFrame, type ScreenRtcIce, type ScreenRtcMode } from "../client-protocol/screen-rtc.js";
@@ -21,6 +21,7 @@ type RtcRelay = {
   endpoint: (routeId?: string) => { address: string; port: number } | undefined;
   lease: (routeId?: string) => Promise<ScreenUdpLease | undefined>;
   preferRelay?: (routeId: string) => boolean;
+  failure?: (routeId?: string) => ScreenUdpRelayFailure;
 };
 type Rtc = {
   nonce: string; mode: ScreenRtcMode; readyAt: number; deadline: number; offer?: string; activeAt?: number; lastFrame: number;
@@ -32,11 +33,11 @@ const secret = () => randomBytes(32).toString("base64url");
 const id = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
 export type ScreenControlSink = { send(value: unknown): boolean; close(reason: string): void };
 /** What the asking client can read; from the request, never from the signed policy. */
-export type ScreenViewerOptions = { windows?: boolean; udpStatus?: boolean; rtc?: boolean; rtcRelayFirst?: boolean; route?: ScreenTcpRouteKind; relayId?: string };
+export type ScreenViewerOptions = { windows?: boolean; udpStatus?: boolean; udpRelaySelection?: boolean; rtc?: boolean; rtcRelayFirst?: boolean; route?: ScreenTcpRouteKind; relayId?: string };
 export type ScreenMediaSink = { send(bytes: Uint8Array): boolean; configure(stream: ScreenStream): boolean; close(reason: string): void };
 type Lease = { id: string; expiresAt: number; ready: boolean; sequence: number; heldKeys: Set<string>; heldButtons: Set<number>; challenge: { nonce: string; validUntil: number; leaseUntil: number } };
 type Frame = { rtc?: Rtc; key: boolean; captureMs: number; confirmed: boolean; streamGeneration: number; pendingAck: boolean };
-type Live = { value: ScreenSession; auth: AuthSession; publicKey: string; control?: ScreenControlSink; media?: ScreenMediaSink; frames: Map<number, Frame>; lastFrame: number; lastKeyRequest: number; visible: boolean; started: boolean; direct: boolean; route: ScreenTcpRouteKind; mediaBytesPerMs: number; lease?: Lease; codecs: ("h264" | "vp8")[]; quality?: ScreenQuality; flight?: number; streamGeneration: number; stream?: ScreenStream; awaitingKey: boolean; pendingControl?: number; lastCapture: number; rateAt: number; rateBudget: number; rtcAllowed: boolean; relayId?: string; rtc?: Rtc };
+type Live = { value: ScreenSession; auth: AuthSession; publicKey: string; control?: ScreenControlSink; media?: ScreenMediaSink; frames: Map<number, Frame>; lastFrame: number; lastKeyRequest: number; visible: boolean; started: boolean; direct: boolean; route: ScreenTcpRouteKind; mediaBytesPerMs: number; lease?: Lease; codecs: ("h264" | "vp8")[]; quality?: ScreenQuality; flight?: number; streamGeneration: number; stream?: ScreenStream; awaitingKey: boolean; pendingControl?: number; lastCapture: number; rateAt: number; rateBudget: number; rtcAllowed: boolean; relayId?: string; relayFailure?: ScreenUdpRelayFailure; rtc?: Rtc };
 type Ticket = { kind: "service" | "target-media" | "control" | "media"; id: string; expiresAt: number; epoch?: string };
 
 /** Identity/policy stays in the Host. Frames and ephemeral input never enter
@@ -95,6 +96,11 @@ export class HubRemoteScreen {
     // The Hub can confirm media receipts but cannot inspect the selected pair.
     // Phase 1 clients opt into UDP settings only and parse the old route enum.
     const active = viewer.rtc && visible.some(s => s.rtc && this.rtcPlaying(s.rtc));
+    const relaySelection = canManage && viewer.udpRelaySelection && udpEnabled
+      ? visible.find(s => s.relayFailure === "ambiguous" || s.relayFailure === "explicit_unavailable")?.relayFailure
+        ?? visible.find(s => s.rtc?.relay?.selection && this.rtcPlaying(s.rtc))?.rtc?.relay?.selection?.mode
+        ?? visible.find(s => s.relayFailure)?.relayFailure
+      : undefined;
     const route = visible.find(s => s.auth.deviceId === device.id)?.route ?? viewer.route ?? "tcp_default";
     return { supported: true, enabled: policy.enabled, canManage, permission,
       ...(visiblePolicy ? { policy: visiblePolicy, devices } : {}),
@@ -103,9 +109,9 @@ export class HubRemoteScreen {
       ...(viewer.udpStatus ? {
         udpStatus: udpEnabled
           ? active
-            ? { enabled: true, state: "connected" as const, route: "udp_connected" as const, tcpRoute: route }
+            ? { enabled: true, state: "connected" as const, route: "udp_connected" as const, tcpRoute: route, ...(relaySelection ? { relaySelection } : {}) }
             : { enabled: true, state: "fallback_tcp" as const, route, reasonCode: !visible.length || this.serviceFeatures.has(SCREEN_RTC_FEATURE) && visible.some(s => s.rtcAllowed || screenQualityProfile(s.quality).h264Only)
-              ? "udp_transport_unavailable" as const : "peer_unsupported" as const }
+              ? "udp_transport_unavailable" as const : "peer_unsupported" as const, ...(relaySelection ? { relaySelection } : {}) }
           : { enabled: false, state: "disabled" as const, route, reasonCode: "disabled" as const },
       } : {}) };
   }
@@ -282,8 +288,13 @@ export class HubRemoteScreen {
       if (request.mode === "relay") {
         const relay = await this.rtcRelay?.lease(live.relayId);
         if (live.rtc !== rtc || this.sessions.get(sessionId) !== live) { relay?.close(); throw new HubError("screen_session_closed", 410); }
-        if (!relay) { this.closeRtc(live); throw new HubError("screen_rtc_relay_unavailable", 503); }
+        if (!relay) {
+          live.relayFailure = this.rtcRelay?.failure?.(live.relayId) ?? "unavailable";
+          this.closeRtc(live); throw new HubError("screen_rtc_relay_unavailable", 503);
+        }
+        live.relayFailure = undefined;
         rtc.relay = relay;
+        if (relay.selection) void this.store.audit("screen.udp.relay_lease", session.deviceId, { sessionId, ...relay.selection });
         const { address, port } = relay;
         ice = { address, port, ...relay.viewer };
         rtc.targetIce = { address, port, ...relay.sender };
@@ -534,6 +545,9 @@ export class HubRemoteScreen {
     if (frame.rtc) {
       if (frame.rtc !== live.rtc) return;
       if (frame.rtc.activeAt === undefined) {
+        live.relayFailure = undefined;
+        const selection = frame.rtc.relay?.selection;
+        if (selection) void this.store.audit("screen.udp.relay_media", live.auth.deviceId, { sessionId: live.value.id, ...selection });
         this.release(live, "screen_stream_changed");
         for (const [key, other] of live.frames) if (!other.rtc) live.frames.delete(key);
         if (!this.toService({ type: "rtc-activate", sessionId, nonce: frame.rtc.nonce })) { this.closeSession(sessionId, "screen_service_offline"); return; }

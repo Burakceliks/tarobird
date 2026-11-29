@@ -37,16 +37,30 @@ function encodedFile(name: string, content: string | Buffer): string {
   // Names are fixed by this module. Data can never become shell syntax.
   return `base64 --decode > "$stage/${name}" <<'TAROCUB_DATA'\n${Buffer.from(content).toString("base64")}\nTAROCUB_DATA\n`;
 }
+const installedScreenTransportSchema = z.discriminatedUnion("installed", [
+  z.object({ installed: z.literal(false) }).strict(),
+  z.object({ installed: z.literal(true), screenUdp: relayScreenUdpSchema.nullable() }).strict(),
+]);
+type InstalledScreenTransport = z.infer<typeof installedScreenTransportSchema>;
+
 export async function prepareRelayDeployment(configFile: string, bundleFile: string, fetcher: Fetch = globalThis.fetch, options?: {
   screenUdpAddress?: string;
   tcpOnly?: boolean;
   selectScreenUdpAddress?: () => Promise<string | undefined>;
+  readInstalledScreenTransport?: () => Promise<InstalledScreenTransport>;
+  promptForFreshInstall?: boolean;
 }) {
   const config = relayDeploymentSchema.parse(JSON.parse(await readFile(configFile, "utf8")));
   const relay = config.relay;
   if (options?.tcpOnly && relay.screenUdp) throw new Error("--tcp-only conflicts with relay.screenUdp in the deployment file.");
-  const screenUdpAddress = options?.screenUdpAddress ?? (relay.screenUdp || options?.tcpOnly ? undefined : await options?.selectScreenUdpAddress?.());
-  if (screenUdpAddress) relay.screenUdp = relayScreenUdpSchema.parse({ ...relay.screenUdp, address: screenUdpAddress });
+  const explicitAddress = options?.screenUdpAddress === undefined ? undefined : z.ipv4().parse(options.screenUdpAddress);
+  const installed = relay.screenUdp || options?.tcpOnly ? undefined : await options?.readInstalledScreenTransport?.();
+  const savedUdp = relay.screenUdp ?? (installed?.installed ? installed.screenUdp ?? undefined : undefined);
+  const canPrompt = !savedUdp && !installed?.installed && !options?.tcpOnly && (!installed || options?.promptForFreshInstall);
+  const screenUdpAddress = explicitAddress ?? (canPrompt ? await options?.selectScreenUdpAddress?.() : undefined);
+  if (screenUdpAddress) relay.screenUdp = relayScreenUdpSchema.parse({ ...savedUdp, address: screenUdpAddress });
+  else if (savedUdp) relay.screenUdp = savedUdp;
+  relayServerSchema.parse(relay);
   const runtime = config.runtime ?? await resolveRelayRuntime(fetcher);
   if (relay.screenUdp && config.peerRelay?.port === relay.tunnelPort) throw new Error("Screen UDP and the peer relay need separate UDP ports");
   if (relay.publicHost !== "0.0.0.0" || relay.tunnelHost !== "0.0.0.0") throw new Error("Deployment expects IPv4 public listeners on 0.0.0.0");
@@ -255,6 +269,20 @@ export const runRelaySsh: SshRunner = (host, command, input) => new Promise((res
   const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error("SSH relay operation timed out")); }, 15 * 60_000); timer.unref();
   child.on("close", (code) => { clearTimeout(timer); if (code === 0) resolve(output); else reject(new Error(`SSH relay operation failed (${code}): ${error}`)); });
 });
+/** Read only the existing transport choice, using the installer identity.
+ * Do not read or transfer its private keys. A partial installation is an error. */
+export async function readInstalledScreenTransport(host: string, runner: SshRunner = runRelaySsh): Promise<InstalledScreenTransport> {
+  const command = 'if test "$(id -u)" = 0; then sh -s -- tarobird-screen-preference; else sudo -n sh -s -- tarobird-screen-preference; fi';
+  const input = `set -eu
+if test ! -e ${root}/current && test ! -L ${root}/current; then
+  printf '%s\n' '{"installed":false}'
+else
+  exec ${root}/current/node -e 'const config = JSON.parse(require("node:fs").readFileSync("${root}/current/relay.json", "utf8")); console.log(JSON.stringify({ installed: true, screenUdp: config.screenUdp ?? null }));'
+fi
+`;
+  return installedScreenTransportSchema.parse(JSON.parse(await runner(host, command, input)));
+}
+
 export async function deployRelay(host: string, plan: Awaited<ReturnType<typeof prepareRelayDeployment>>, runner: SshRunner = runRelaySsh): Promise<string> {
   return (await deployRelayWithReceipt(host, plan, runner)).output;
 }

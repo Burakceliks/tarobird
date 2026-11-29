@@ -410,7 +410,8 @@ describe("Issue #80 Phase 1: Remote screen observability & opt-in UDP boost", ()
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const preferRelay = vi.fn((routeId: string) => routeId === "verified_legacy");
     const hub = await HubServer.start({ stateDir: dir,
-      screenUdpRelay: { endpoint: () => undefined, lease: async () => undefined, preferRelay } });
+      screenUdpRelay: { endpoint: () => undefined, lease: async () => undefined, preferRelay,
+        failure: id => id === "verified_legacy" ? "ambiguous" : "unavailable" } });
     cleanups.push(() => hub.close());
 
     const owner = testDevice("order_owner"), viewer = testDevice("order_viewer");
@@ -438,6 +439,21 @@ describe("Issue #80 Phase 1: Remote screen observability & opt-in UDP boost", ()
     const replay = await hub.remoteScreen.open(remote.session, request, { rtc: true, relayId: "verified_legacy" });
     expect(replay.session.id).toBe(join.session.id);
     expect(replay.rtcRelayFirst).toBeUndefined();
+    const sink = { send: () => true, configure: () => true, close: () => {} };
+    await hub.remoteScreen.attachViewer(join.controlTicket, "control", sink);
+    await hub.remoteScreen.attachViewer(join.mediaTicket, "media", sink, { relayId: "verified_legacy", route: "tcp_vps_relay" });
+    await expect(hub.remoteScreen.rtcRequest(remote.session,
+      { type: "prepare", sessionId: join.session.id, generation: join.session.generation, mode: "relay" }))
+      .rejects.toMatchObject({ code: "screen_rtc_relay_unavailable" });
+    const diagnostic = async (token: string, capable: boolean) => {
+      const response = await fetch(hub.url + "/api/screens/status?includeUdpStatus=1&screenRtc=1" + (capable ? "&includeScreenUdpRoute=1" : ""),
+        { headers: { Authorization: `Bearer ${token}` } });
+      expect(response.status).toBe(200);
+      return screenStatusSchema.parse(await response.json()).udpStatus!;
+    };
+    expect(await diagnostic(local.token, true)).toMatchObject({ relaySelection: "ambiguous", state: "fallback_tcp" });
+    expect(await diagnostic(local.token, false)).not.toHaveProperty("relaySelection");
+    expect(await diagnostic(remote.token, true)).not.toHaveProperty("relaySelection");
     await hub.remoteScreen.stop(remote.session, join.session.id);
     const other = await hub.remoteScreen.open(remote.session, { ...request, requestId: randomUUID() }, { ...capable, relayId: "other" });
     expect(other.rtcRelayFirst).toBeUndefined();
