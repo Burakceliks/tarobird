@@ -217,12 +217,15 @@ export class HubRemoteScreen {
     const requestKey = `${session.deviceId}:${input.requestId}`, body = JSON.stringify(input), previous = this.requests.get(requestKey);
     if (previous) {
       if (previous.body !== body) throw new HubError("screen_request_conflict", 409);
-      if (!this.sessions.has(previous.join.session.id)) throw new HubError("screen_session_closed", 410);
-      // The same question is asked of a repeated request as of the first one:
-      // a receipt admitted with the opt-in is not handed to a request without it.
-      if (previous.join.rtc && (!viewer.rtc || (screenQualityProfile(previous.join.quality).h264Only && !viewer.rtcHd))) throw new HubError("screen_request_conflict", 409);
+      const live = this.sessions.get(previous.join.session.id);
+      if (!live) throw new HubError("screen_session_closed", 410);
+      const join = structuredClone(previous.join);
+      // A policy change can retire UDP on the live session after the receipt
+      // was saved. An idempotent retry keeps its session, not that old opt-in.
+      if (!live.rtcAllowed) delete join.rtc;
+      if (join.rtc && (!viewer.rtc || (screenQualityProfile(join.quality).h264Only && !viewer.rtcHd))) throw new HubError("screen_request_conflict", 409);
       if (!this.readableBy(viewer, previous.platform ?? this.desktop?.platform)) throw new HubError("screen_client_update_required", 409);
-      return structuredClone(previous.join);
+      return join;
     }
     if (!this.service || !this.desktop || this.desktop.desktopId !== input.desktopId) throw new HubError("screen_service_offline", 503);
     if (!this.readableBy(viewer)) throw new HubError("screen_client_update_required", 409);

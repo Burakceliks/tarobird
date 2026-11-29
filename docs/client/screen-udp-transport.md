@@ -2,8 +2,13 @@
 
 [Issue #80](https://github.com/cloveric/tarobird/issues/80) adds an opt-in
 Host policy. New viewers and capture services negotiate the feature when a
-screen session opens. The existing screen grant, device membership, capture
-permission and control lease apply on every route.
+screen session opens. The existing **UDP boost (experimental)** checkbox is
+off by default and uses the saved Host preference. Off means TCP at every
+quality. On applies to 720p, 1080p, 2K and Up to 3K alike. A session upgrades
+only after both peers support its selected quality and UDP delivers a verified
+picture. Turning the checkbox off retires active UDP and retains the TCP
+session. The existing screen grant, device membership, capture permission and
+control lease apply on every route.
 
 The viewer starts with TCP while it attempts LAN, Tailscale, UDP hole punching
 through the configured VPS STUN endpoint, and paired VPS UDP forwarding in
@@ -87,6 +92,13 @@ frames and media bytes, and full-size H.264 on the original TCP session
 after relay interruption. Run either HD command with `--legacy-peer viewer`
 or `--legacy-peer target` to exercise the previous capability contract. Use
 `--no-hd-encoder` to exercise TCP when the target rejects the HD encoder probe.
+Use `--udp-disabled` to verify TCP with the default-off Host policy,
+`--disable-while-playing` to test a live switch-off while the relay remains
+reachable, and `--deny-all-udp` to exercise all four rejected UDP routes while TCP continues.
+Add `--sustain-seconds 20` to either HD media run or the default-off control
+run to sample full-size, progressing pictures and isolated Electron CPU.
+CPU readings cover the synthetic capture renderer and target process group.
+They do not measure the viewer, device thermals, or high-motion workloads.
 These are isolated macOS Electron and Chromium checks. Native App acceptance
 requires the installed viewer on the intended platform.
 

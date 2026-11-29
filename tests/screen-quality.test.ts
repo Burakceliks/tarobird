@@ -21,6 +21,7 @@ import {
   type ScreenConfigure, type ScreenDesktop, type ScreenJoin,
 } from "../src/client-protocol/remote-screen.js";
 import { writeScreenFrame } from "../src/client-protocol/screen-wire.js";
+import { SCREEN_QUALITIES } from "../src/client-protocol/screen-quality.js";
 import { SCREEN_RTC_CONTROL_CAPABILITY, SCREEN_RTC_FEATURE, SCREEN_RTC_HD_FEATURE } from "../src/client-protocol/screen-rtc.js";
 import { deviceFields, enrollTrusted, loginFor, testDevice } from "./helpers/pairing-invite.js";
 // @ts-expect-error untyped Electron main module
@@ -136,6 +137,53 @@ describe("Hub authority", () => {
       expect(sink.messages.findLast(message => message.type === "start")).toMatchObject({ quality, codecs: ["h264"] });
       await screen.stop(local.session, join.session.id);
     }
+  });
+
+  it("uses one persistent default-off UDP preference for all four qualities", async () => {
+    const { sink } = register([SCREEN_SERVICE_QUALITY_FEATURE, SCREEN_SERVICE_QHD_FEATURE, SCREEN_RTC_FEATURE, SCREEN_RTC_HD_FEATURE]);
+    const input = (quality: typeof SCREEN_QUALITIES[number]) => ({
+      quality, codecs: quality === "qhd" || quality === "sharp" ? ["h264"] : ["h264", "vp8"],
+    });
+    const saved = () => screen.status(local.session, { rtc: true, udpStatus: true });
+    const save = async (udpBoost?: boolean) => {
+      const { revision, enabled, grants } = (await saved()).policy!;
+      const update: ScreenConfigure = { operation: "screen.configure", enabled, grants, expectedRevision: revision,
+        requestId: randomUUID(), ...(udpBoost === undefined ? {} : { udpBoost }) };
+      const statement = await hub.auth.prepareDeviceAction({ operation: "screen-grant", target: hashSecret(screenConfigureText(update)) }, local.token, local.session);
+      const proof = { nonce: statement.nonce, signature: sign(null, Buffer.from(deviceActionProofText(statement)), owner.privateKey).toString("base64") };
+      return screen.configure(local.session, update, proof, { udpStatus: true });
+    };
+    const assertQualities = async (enabled: boolean) => {
+      for (const quality of SCREEN_QUALITIES) {
+        const join = await open(input(quality), randomUUID(), true, true);
+        expect(join.rtc).toBe(enabled ? true : undefined);
+        await screen.stop(local.session, join.session.id);
+      }
+    };
+    expect((await saved()).policy).not.toHaveProperty("udpBoost");
+    await assertQualities(false);
+    expect(await save(true)).toMatchObject({ udpBoost: true });
+    expect(await save()).toMatchObject({ udpBoost: true });
+    const readback = new HubRemoteScreen(hub.store, hub.auth);
+    try {
+      expect((await readback.status(local.session, { udpStatus: true })).policy).toMatchObject({ udpBoost: true });
+    } finally { readback.dispose(); }
+    await assertQualities(true);
+    const requestId = randomUUID();
+    const hd = await open(input("sharp"), requestId, true, true);
+    const { media } = await attach(hd);
+    const prepare = { type: "prepare", sessionId: hd.session.id, generation: hd.session.generation, mode: "lan" };
+    const { nonce } = await screen.rtcRequest(remote.session, prepare) as { nonce: string };
+    expect(await save(false)).not.toHaveProperty("udpBoost");
+    expect(sink.messages).toContainEqual({ type: "rtc-close", sessionId: hd.session.id, nonce });
+    expect(media.closed).toHaveLength(0);
+    expect((await saved()).sessions.map(session => session.id)).toEqual([hd.session.id]);
+    await expect(screen.rtcRequest(remote.session, prepare)).rejects.toMatchObject({ code: "screen_rtc_not_authorized", status: 403 });
+    const retried = await open(input("sharp"), requestId, true, true);
+    expect(retried.session.id).toBe(hd.session.id);
+    expect(retried.rtc).toBeUndefined();
+    await screen.stop(local.session, hd.session.id);
+    await assertQualities(false);
   });
 
   it("refuses an explicit quality the registered target never advertised; creates no session or tickets", async () => {

@@ -13,11 +13,12 @@ const post = async (path: string, body?: unknown) => {
   return response.json();
 };
 const { join, url } = await post('/fixture') as { join: ScreenJoin; url: string };
+const mode = new URLSearchParams(location.search).get('mode');
 const signaling: ScreenRtcSignaling = {
   request: (request) => {
     // The fixture selects a route while keeping real UDP sockets and signaling.
     // The standard app path supplies every attempt to the same Hub endpoint.
-    if (request.type === 'prepare' && request.mode !== new URLSearchParams(location.search).get('mode')) return Promise.reject(new Error('other route'));
+    if (request.type === 'prepare' && mode !== 'all' && request.mode !== mode) return Promise.reject(new Error('other route'));
     return post('/signal', request);
   },
   signOffer: (scope, nonce, mode, sdp) => post('/sign', { sessionId: scope.id, generation: scope.generation, nonce, mode, sdp }),

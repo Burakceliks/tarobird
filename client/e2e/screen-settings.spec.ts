@@ -366,3 +366,18 @@ test("UDP boost settings accurately render disabled, connected, and all fallback
  await page.evaluate(()=>{const f=(window as any).screenSettingsFixture;f.state.status.udpStatus={enabled:true,state:"fallback_tcp",route:"tcp_tailscale",reasonCode:"udp_transport_unavailable"};window.dispatchEvent(new Event("focus"));});
  await expect(card).toContainText("当前没有收到 UDP 画面");
 });
+
+test("one host-wide UDP choice reads back and can be switched off", async ({ page }) => {
+  await page.goto(url("?configured"));
+  const udp = page.getByRole("checkbox", { name: "UDP 加速（实验性）", exact: true });
+  await expect(page.getByRole("checkbox", { name: /UDP/ })).toHaveCount(1);
+  await expect(udp).not.toBeChecked();
+  await udp.check();
+  await expect(udp).toBeChecked();
+  await expect.poll(() => page.evaluate(() => (window as any).screenSettingsFixture.state.configured.at(-1)?.value.udpBoost)).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(udp).toBeChecked();
+  await udp.uncheck();
+  await expect(udp).not.toBeChecked();
+  await expect.poll(() => page.evaluate(() => (window as any).screenSettingsFixture.state.configured.at(-1)?.value.udpBoost)).toBe(false);
+});

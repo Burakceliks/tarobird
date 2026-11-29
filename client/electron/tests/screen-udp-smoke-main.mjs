@@ -1,7 +1,7 @@
 // Isolated Electron target for screen-udp.smoke.mjs. Only a synthetic window
 // is available for capture; the input addon records calls without posting them.
 import * as electron from 'electron';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
@@ -56,6 +56,14 @@ app.whenReady().then(async () => {
     log: code => console.error(code),
   });
   await service.start();
-  app.on('will-quit', () => service.dispose());
+  const cpuSampler = process.argv[4] === '--sample-cpu' ? setInterval(() => {
+    const capture = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('tarobot-screen://'));
+    const capturePid = capture?.webContents.getOSProcessId();
+    const metrics = app.getAppMetrics();
+    const appCpu = metrics.reduce((total, metric) => total + metric.cpu.percentCPUUsage, 0);
+    const captureCpu = metrics.find(metric => metric.pid === capturePid)?.cpu.percentCPUUsage;
+    if (captureCpu !== undefined) appendFileSync(path.join(dir, 'cpu.jsonl'), JSON.stringify({ at: Date.now(), appCpu, captureCpu }) + '\n');
+  }, 1000) : undefined;
+  app.on('will-quit', () => { clearInterval(cpuSampler); service.dispose(); });
   process.on('SIGTERM', () => app.quit());
 }).catch(error => { console.error(error); app.exit(1); });
