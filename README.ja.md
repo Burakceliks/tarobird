@@ -22,9 +22,11 @@
   <a href="README.md">English</a>
 </p>
 
-https://github.com/user-attachments/assets/6cd6e2a9-92c9-47e5-96f1-8b0a02df69a7
+<p align="center">
+  <a href="https://youtu.be/gLdCBztz5c4"><img src="assets/product/video-ja-thumb.jpg" width="100%" alt="TaroBird 日本語解説動画（6 分 5 秒）：YouTube で再生"></a>
+</p>
 
-<p align="center"><sub>57 秒の製品紹介 · <a href="https://www.youtube.com/watch?v=R0WvfGiIFiw">YouTube</a> · <a href="assets/product/demo-ja.gif">アニメーション版</a></sub></p>
+<p align="center"><sub>6 分の日本語解説動画 · <a href="https://youtu.be/gLdCBztz5c4">YouTube で見る</a> · <a href="assets/product/demo-ja.gif">アニメーション版</a></sub></p>
 
 TaroBird は、チャットアプリ（IM）のようなオープンソース・セルフホスト型の ADE（agentic development environment、エージェント開発環境）です。Codex、Claude Code、DeepSeek などのターミナルエージェントに対応し、すぐに使い始められます。コンピュータのタスクはスマホでいつでも引き継げ、席を離れていても、タスクの依頼、進み具合の確認、結果の受け取りができます。Bot、会話、ファイルはすべて自分のホストに保存されます。
 

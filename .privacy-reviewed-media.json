@@ -3857,6 +3857,13 @@
       "reviewer": "claude",
       "method": "visual-review",
       "note": "Reviewed synthetic product UI and documentation artwork for the 1.7.0 README refresh (zh/en/ja): visual review of every still and sampled animation frames on contact sheets, OCR of all stills and of six frames per animation, and metadata. Disposable Hubs, fictional hosts, conversations and data; no personal account, device, chat, path, address or credential data."
+    },
+    {
+      "path": "assets/product/video-ja-thumb.jpg",
+      "sha256": "b5d683cc5519f07c2adb61890e304c5bf26dea0aa2915cfeb94666b37441e6b3",
+      "reviewer": "claude",
+      "method": "visual-review",
+      "note": "Thumbnail for the Japanese explainer video link in README.ja.md: the 16:9 cover of the published film (synthetic product UI with fictional demo data and preset Bot avatars) plus a play button and duration badge; visually reviewed, no personal account, device or path data."
     }
   ]
 }
