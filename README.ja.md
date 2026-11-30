@@ -22,9 +22,7 @@
   <a href="README.md">English</a>
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/gLdCBztz5c4"><img src="assets/product/video-ja-thumb.jpg" width="100%" alt="TaroBird 日本語解説動画（6 分 5 秒）：YouTube で再生"></a>
-</p>
+https://github.com/user-attachments/assets/9094aeb3-5961-46d7-af24-08bd5457dc59
 
 <p align="center"><sub>6 分の日本語解説動画 · <a href="https://youtu.be/gLdCBztz5c4">YouTube で見る</a> · <a href="assets/product/demo-ja.gif">アニメーション版</a></sub></p>
 
